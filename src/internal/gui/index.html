@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CealProxy</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --panel-2: #1e222b;
+    --line: #2a2f3a;
+    --text: #e6e9ef;
+    --dim: #9aa3b2;
+    --accent: #4f8cff;
+    --ok: #35c48a;
+    --warn: #f5a524;
+    --err: #ef5350;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font: 13px/1.5 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    background: var(--bg); color: var(--text); user-select: none; overflow: hidden;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px;
+    padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  .logo { font-weight: 600; font-size: 15px; letter-spacing: .3px; }
+  .ver { color: var(--dim); font-size: 12px; }
+  .spacer { flex: 1; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); display: inline-block; }
+  .dot.on { background: var(--ok); box-shadow: 0 0 8px rgba(53,196,138,.8); }
+  .dot.off { background: #555; }
+  button {
+    font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line);
+    border-radius: 7px; padding: 7px 13px; cursor: pointer; transition: .15s;
+  }
+  button:hover:not(:disabled) { background: #252a34; border-color: #39404e; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: #6a9cff; }
+  button.danger { border-color: #5a2a2a; color: #ffb4b4; }
+  nav {
+    display: flex; gap: 4px; padding: 0 16px; background: var(--panel);
+    border-bottom: 1px solid var(--line);
+  }
+  nav button {
+    background: none; border: none; border-bottom: 2px solid transparent;
+    border-radius: 0; padding: 10px 14px; color: var(--dim);
+  }
+  nav button.active { color: var(--text); border-bottom-color: var(--accent); }
+  main { padding: 16px; height: calc(100vh - 106px); overflow: auto; }
+  .page { display: none; }
+  .page.active { display: block; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px;
+  }
+  .card h3 { margin: 0 0 10px; font-size: 12px; font-weight: 600; color: var(--dim); letter-spacing: .5px; text-transform: uppercase; }
+  .kv { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; }
+  .kv span:first-child { color: var(--dim); }
+  .kv span:last-child { font-variant-numeric: tabular-nums; text-align: right; word-break: break-all; }
+  .stat { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  input[type=text], select {
+    font: inherit; color: var(--text); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 7px; padding: 7px 10px; min-width: 160px;
+  }
+  input[type=text]:focus, select:focus { outline: none; border-color: var(--accent); }
+  label.chk { display: inline-flex; align-items: center; gap: 7px; color: var(--dim); }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--dim); font-weight: 600; position: sticky; top: 0; background: var(--panel); }
+  tbody tr:hover { background: #1b1f27; }
+  td.mono, .mono { font-family: Consolas, "Cascadia Mono", monospace; }
+  .tag { display: inline-block; padding: 1px 7px; border-radius: 20px; font-size: 11px; border: 1px solid var(--line); color: var(--dim); }
+  .tag.ok { color: var(--ok); border-color: #245b45; }
+  .tag.err { color: var(--err); border-color: #5a2a2a; }
+  .tag.warn { color: var(--warn); border-color: #5a4620; }
+  pre.log {
+    margin: 0; height: 260px; overflow: auto; background: #0b0d11; border: 1px solid var(--line);
+    border-radius: 8px; padding: 10px; font: 11.5px/1.55 Consolas, monospace; color: #b9c1cf;
+    white-space: pre-wrap; word-break: break-all; user-select: text;
+  }
+  .toast {
+    position: fixed; right: 18px; bottom: 18px; max-width: 420px;
+    background: var(--panel-2); border: 1px solid var(--line); border-left: 3px solid var(--accent);
+    border-radius: 8px; padding: 11px 14px; opacity: 0; transform: translateY(10px);
+    transition: .25s; pointer-events: none; font-size: 12.5px;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .toast.ok { border-left-color: var(--ok); }
+  .toast.err { border-left-color: var(--err); }
+  .hint { color: var(--dim); font-size: 12px; }
+  .sep { height: 1px; background: var(--line); margin: 14px 0; }
+</style>
+</head>
+<body>
+<header>
+  <span class="logo">CealProxy</span>
+  <span class="ver" id="ver"></span>
+  <span class="dot off" id="dot"></span>
+  <span class="hint" id="stateText">已停止</span>
+  <span class="spacer"></span>
+  <button id="btnStart" class="primary">启动代理</button>
+  <button id="btnStop" disabled>停止</button>
+</header>
+
+<nav>
+  <button class="active" data-page="dash">概览</button>
+  <button data-page="rules">规则</button>
+  <button data-page="tools">诊断</button>
+  <button data-page="settings">设置</button>
+</nav>
+
+<main>
+  <!-- 概览 -->
+  <section class="page active" id="page-dash">
+    <div class="grid">
+      <div class="card">
+        <h3>代理地址</h3>
+        <div class="stat mono" id="proxyUrl" style="font-size:16px">—</div>
+        <div class="sep"></div>
+        <div class="kv"><span>监听</span><span class="mono" id="listen">—</span></div>
+        <div class="kv"><span>规则模式</span><span id="ruleMode">—</span></div>
+        <div class="kv"><span>空 SNI</span><span id="emptySni">—</span></div>
+        <div class="kv"><span>剥离端口</span><span id="mitmPorts">—</span></div>
+      </div>
+
+      <div class="card">
+        <h3>根证书</h3>
+        <div class="row" style="margin-bottom:10px">
+          <span class="tag" id="caState">检查中</span>
+        </div>
+        <div class="kv"><span>有效期至</span><span id="caExpires">—</span></div>
+        <div class="kv"><span>路径</span><span class="mono" id="caPath" style="font-size:11px">—</span></div>
+        <div class="sep"></div>
+        <div class="row">
+          <button id="btnInstallCA">安装到信任库</button>
+          <button id="btnExportCA">导出证书</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>规则库</h3>
+        <div class="stat" id="ruleCount">—</div>
+        <div class="hint" id="ruleSource" style="margin-top:6px;font-size:11px;word-break:break-all">—</div>
+        <div class="sep"></div>
+        <button id="btnUpdateRules">立即更新规则</button>
+      </div>
+
+      <div class="card">
+        <h3>系统代理</h3>
+        <div class="kv"><span>状态</span><span id="sysProxyState">—</span></div>
+        <div class="sep"></div>
+        <label class="chk"><input type="checkbox" id="chkSysProxy"> 随代理启用（退出时还原）</label>
+      </div>
+    </div>
+
+    <div class="grid" style="margin-top:12px">
+      <div class="card"><h3>连接</h3><div class="stat" id="sConn">0</div></div>
+      <div class="card"><h3>TLS 剥离</h3><div class="stat" id="sMitm">0</div></div>
+      <div class="card"><h3>规则命中</h3><div class="stat" id="sHit">0</div></div>
+      <div class="card"><h3>SNI 替换</h3><div class="stat" id="sSni">0</div></div>
+      <div class="card"><h3>上游失败</h3><div class="stat" id="sErr">0</div></div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h3>运行日志</h3>
+      <pre class="log" id="logBox">（暂无日志）</pre>
+    </div>
+  </section>
+
+  <!-- 规则 -->
+  <section class="page" id="page-rules">
+    <div class="row" style="margin-bottom:12px">
+      <input type="text" id="ruleFilter" placeholder="按域名 / IP / SNI 过滤…" style="flex:1;min-width:240px">
+      <button id="btnReloadRules">刷新列表</button>
+      <span class="hint" id="ruleTableInfo"></span>
+    </div>
+    <div class="card" style="padding:0;max-height:calc(100vh - 210px);overflow:auto">
+      <table>
+        <thead><tr><th style="width:52px">#</th><th>域名匹配</th><th style="width:200px">SNI</th><th style="width:230px">目标</th></tr></thead>
+        <tbody id="ruleBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 诊断 -->
+  <section class="page" id="page-tools">
+    <div class="card">
+      <h3>域名匹配测试</h3>
+      <div class="row">
+        <input type="text" id="matchHost" placeholder="例如 www.google.com" style="flex:1">
+        <button id="btnMatch">查看规则</button>
+        <button id="btnProbe">实际连通性</button>
+      </div>
+      <div id="matchResult" class="hint" style="margin-top:10px">—</div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h3>自检</h3>
+      <div class="row"><button id="btnCheck">运行自检</button></div>
+      <div id="checkResult" style="margin-top:10px"></div>
+    </div>
+  </section>
+
+  <!-- 设置 -->
+  <section class="page" id="page-settings">
+    <div class="card">
+      <h3>运行参数</h3>
+      <div class="row" style="margin-bottom:10px">
+        <label class="hint" style="width:100px">监听地址</label>
+        <input type="text" id="setListen" style="flex:1">
+      </div>
+      <div class="row" style="margin-bottom:10px">
+        <label class="hint" style="width:100px">规则模式</label>
+        <select id="setRuleMode">
+          <option value="browser">browser — 浏览器伪造（推荐）</option>
+          <option value="global">global — 仅 DNS 重定向</option>
+          <option value="all">all — 无视 #/$ 标记</option>
+        </select>
+      </div>
+      <div class="row" style="margin-bottom:10px">
+        <label class="hint" style="width:100px">空 SNI 策略</label>
+        <select id="setEmptySni">
+          <option value="keep">keep — 保留原域名</option>
+          <option value="random">random — 随机生成</option>
+          <option value="strip">strip — 移除 SNI</option>
+        </select>
+      </div>
+      <div class="row" style="margin-bottom:12px">
+        <label class="hint" style="width:100px">回退</label>
+        <label class="chk"><input type="checkbox" id="setFallback"> 规则 IP 不可达时回退真实 DNS</label>
+      </div>
+      <div class="row">
+        <button class="primary" id="btnApply">保存并重启代理</button>
+        <span class="hint">修改监听地址或模式需要重启才能生效</span>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h3>数据目录</h3>
+      <div class="kv"><span>位置</span><span class="mono" id="dataDir" style="font-size:11px">—</span></div>
+      <div class="hint" style="margin-top:8px">
+        根证书与规则缓存在这里。拷走整个目录即可在另一台机器复用同一张根证书。
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let status = null;
+let timer = null;
+
+// ---------------------------------------------------------------- bridge
+// Two transports share one call() surface:
+//   1. WebView2 bindings: the Go host registers fn_* as global JS functions
+//      that return JSON strings.
+//   2. HTTP API: /api/<command> (used when the page runs in a normal browser).
+const useHTTP = !(typeof window.fn_status === 'function');
+
+const api = {
+  status:        () => httpGet('status'),
+  start:         () => httpGet('start'),
+  stop:          () => httpGet('stop'),
+  install_ca:    () => httpGet('install_ca'),
+  export_ca:     () => httpGet('export_ca'),
+  update_rules:  () => httpGet('update_rules'),
+  set_sysproxy:  on => httpGet('set_sysproxy', { on: String(!!on) }),
+  list_rules:    filter => httpGet('list_rules', { filter: filter || '' }),
+  match:         host => httpGet('match', { host }),
+  check:         () => httpGet('check'),
+  probe:         host => httpGet('probe', { host }),
+  apply:         (listen, ruleMode, emptySni, fallback) =>
+                   httpGet('apply', { listen, rule_mode: ruleMode, empty_sni: emptySni, fallback: String(!!fallback) }),
+  quit:          () => httpGet('quit'),
+};
+
+async function httpGet(cmd, params) {
+  const qs = new URLSearchParams(params || {}).toString();
+  const res = await fetch('/api/' + cmd + (qs ? '?' + qs : ''), { cache: 'no-store' });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json();
+}
+
+// call() abstracts both transports and always returns a plain object.
+async function call(name, ...args) {
+  const key = name.replace(/^fn_/, '');
+  try {
+    if (useHTTP) {
+      if (!api[key]) return { ok: false, error: '未知命令: ' + key };
+      const r = await api[key](...args);
+      return r;
+    }
+    const fn = window[name];
+    if (typeof fn !== 'function') return { ok: false, error: 'bridge 未就绪: ' + name };
+    const raw = fn(...args);
+    return typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch (e) {
+    return { ok: false, error: String(e && e.message ? e.message : e) };
+  }
+}
+
+function toast(msg, kind = '') {
+  const el = $('toast');
+  el.textContent = msg;
+  el.className = 'toast show ' + kind;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { el.className = 'toast ' + kind; }, 3200);
+}
+
+function fmt(n) { return (n ?? 0).toLocaleString('en-US'); }
+
+// ---------------------------------------------------------------- render
+function render(st) {
+  if (!st) return;
+  status = st;
+  $('ver').textContent = 'v' + (st.version || '');
+  $('dot').className = 'dot ' + (st.running ? 'on' : 'off');
+  $('stateText').textContent = st.running ? '运行中' : '已停止';
+  $('btnStart').disabled = !!st.running;
+  $('btnStop').disabled = !st.running;
+
+  $('proxyUrl').textContent = st.proxy_url || ('http://' + (st.listen || ''));
+  $('listen').textContent = st.listen || '—';
+  $('ruleMode').textContent = st.rule_mode || '—';
+  $('emptySni').textContent = st.empty_sni || '—';
+  $('mitmPorts').textContent = (st.mitm_ports && st.mitm_ports.length) ? st.mitm_ports.join(', ') : '已禁用';
+
+  const trusted = !!st.ca_trusted;
+  const caTag = $('caState');
+  caTag.textContent = trusted ? '已信任' : (st.running ? '未安装' : '未就绪');
+  caTag.className = 'tag ' + (trusted ? 'ok' : (st.running ? 'warn' : ''));
+  $('caExpires').textContent = st.ca_expires || '—';
+  $('caPath').textContent = st.ca_path || '—';
+  $('btnInstallCA').disabled = !st.running || trusted;
+
+  $('ruleCount').textContent = st.rule_count ? fmt(st.rule_count) + ' 条' : '—';
+  $('ruleSource').textContent = st.rule_source || '';
+  $('dataDir').textContent = st.data_dir || '—';
+
+  $('sysProxyState').textContent = !st.sysproxy_supported ? '不支持'
+      : (st.sysproxy_enabled ? '已指向本机' : '未启用');
+  $('chkSysProxy').checked = !!st.sysproxy_enabled;
+  $('chkSysProxy').disabled = !st.running;
+
+  $('sConn').textContent = fmt(st.stats?.conn_total);
+  $('sMitm').textContent = fmt(st.stats?.mitm_total);
+  $('sHit').textContent = fmt(st.stats?.rule_hit);
+  $('sSni').textContent = fmt(st.stats?.sni_replaced);
+  $('sErr').textContent = fmt(st.stats?.up_errors);
+
+  if (st.log && st.log.length) {
+    const box = $('logBox');
+    const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 24;
+    box.textContent = st.log.join('\n');
+    if (atBottom) box.scrollTop = box.scrollHeight;
+  }
+  if (st.last_error) toast(st.last_error, 'err');
+
+  if (document.activeElement !== $('setListen')) $('setListen').value = st.listen || '';
+  $('setRuleMode').value = st.rule_mode || 'browser';
+  $('setEmptySni').value = st.empty_sni || 'keep';
+  $('setFallback').checked = !!st.fallback_dns;
+}
+
+async function refresh() {
+  const r = await call('fn_status');
+  if (!r || r.error) return;
+  render(r);
+}
+
+// ---------------------------------------------------------------- actions
+function withBusy(btn, fn) {
+  return async () => {
+    const label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '处理中…';
+    try { await fn(); } finally { btn.disabled = false; btn.textContent = label; }
+  };
+}
+
+$('btnStart').onclick = withBusy($('btnStart'), async () => {
+  const r = await call('fn_start');
+  if (r.ok) { render(r.status); toast('代理已启动', 'ok'); } else toast(r.error, 'err');
+});
+
+$('btnStop').onclick = async () => {
+  const r = await call('fn_stop');
+  if (r.ok) { render(r.status); toast('代理已停止', 'ok'); } else toast(r.error, 'err');
+};
+
+$('btnInstallCA').onclick = withBusy($('btnInstallCA'), async () => {
+  const r = await call('fn_install_ca');
+  if (r.ok) { render(r.status); toast('根证书已安装到信任库', 'ok'); }
+  else toast(r.error, 'err');
+});
+
+$('btnExportCA').onclick = async () => {
+  const r = await call('fn_export_ca');
+  if (r.ok) toast('已导出:\n' + (r.status?.paths || ''), 'ok');
+  else toast(r.error, 'err');
+};
+
+$('btnUpdateRules').onclick = withBusy($('btnUpdateRules'), async () => {
+  const r = await call('fn_update_rules');
+  if (r.ok) { render(r.status); toast('规则已更新为 ' + r.status.rule_count + ' 条', 'ok'); }
+  else toast(r.error, 'err');
+});
+
+$('chkSysProxy').onchange = async e => {
+  const r = await call('fn_set_sysproxy', e.target.checked);
+  if (r.ok) { render(r.status); toast(e.target.checked ? '系统代理已指向本机' : '系统代理已关闭', 'ok'); }
+  else { toast(r.error, 'err'); refresh(); }
+};
+
+$('btnReloadRules').onclick = () => loadRules();
+$('ruleFilter').oninput = debounce(() => loadRules(), 220);
+
+async function loadRules() {
+  const rows = (await call('fn_list_rules', $('ruleFilter').value.trim())) || [];
+  const body = $('ruleBody');
+  if (!rows.length) {
+    body.innerHTML = '<tr><td colspan="4" class="hint" style="padding:18px">没有匹配的规则</td></tr>';
+    $('ruleTableInfo').textContent = '0 条';
+    return;
+  }
+  $('ruleTableInfo').textContent = rows.length + ' 条';
+  body.innerHTML = rows.map(r => `<tr>
+      <td class="mono">${r.index}</td>
+      <td class="mono">${esc(r.pattern)}</td>
+      <td class="mono">${esc(r.sni)}</td>
+      <td class="mono">${esc(r.target)}</td>
+    </tr>`).join('');
+}
+
+$('btnMatch').onclick = withBusy($('btnMatch'), async () => {
+  const host = $('matchHost').value.trim();
+  if (!host) return toast('请输入域名', 'err');
+  const r = await call('fn_match', host);
+  $('matchResult').innerHTML = `
+    <div class="kv"><span>浏览器模式</span><span class="mono">${esc(r.browser)}</span></div>
+    <div class="kv"><span>全局模式</span><span class="mono">${esc(r.global)}</span></div>`;
+});
+
+$('btnProbe').onclick = withBusy($('btnProbe'), async () => {
+  const host = $('matchHost').value.trim();
+  if (!host) return toast('请输入域名', 'err');
+  const r = await call('fn_probe', host);
+  const text = r.result || r.error || '无结果';
+  toast(text, text.startsWith('HTTP') ? 'ok' : 'err');
+});
+
+$('btnCheck').onclick = withBusy($('btnCheck'), async () => {
+  const rows = (await call('fn_check')) || [];
+  $('checkResult').innerHTML = rows.map(r => `<div class="kv">
+      <span>${r.ok ? '✓' : '✗'} ${esc(r.item)}</span>
+      <span class="mono" style="font-size:11px">${esc(r.detail)}</span>
+    </div>`).join('');
+});
+
+$('btnApply').onclick = withBusy($('btnApply'), async () => {
+  const r = await call('fn_apply', $('setListen').value.trim(), $('setRuleMode').value,
+                 $('setEmptySni').value, $('setFallback').checked);
+  if (r.ok) { render(r.status); toast('设置已应用', 'ok'); } else toast(r.error, 'err');
+});
+
+document.querySelectorAll('nav button').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b === btn));
+    document.querySelectorAll('.page').forEach(p =>
+      p.classList.toggle('active', p.id === 'page-' + btn.dataset.page));
+    if (btn.dataset.page === 'rules' && !$('ruleBody').children.length) loadRules();
+  };
+});
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function debounce(fn, ms) {
+  let t;
+  return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+}
+
+// ---------------------------------------------------------------- boot
+window.addEventListener('load', () => {
+  setTimeout(async () => {
+    await refresh();
+    timer = setInterval(refresh, 1000);
+  }, 120);
+});
+</script>
+</body>
+</html>

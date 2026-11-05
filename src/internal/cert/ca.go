@@ -1,4 +1,6 @@
-package main
+// Package cert generates and manages the local root CA used for TLS
+// interception, plus the per-host leaf certificates.
+package cert
 
 import (
 	"bytes"
@@ -23,28 +25,27 @@ import (
 	"time"
 )
 
+// File names inside the data directory.
 const (
-	caCertFile = "cealproxy-ca.crt"
-	caKeyFile  = "cealproxy-ca.key"
+	CertFile = "cealproxy-ca.crt"
+	KeyFile  = "cealproxy-ca.key"
 )
 
-// CA owns the root certificate used for TLS interception plus a cache of
-// per-host leaf certificates.
+// CA owns the root certificate plus a cache of per-host leaf certificates.
 type CA struct {
 	Dir      string
 	Cert     *x509.Certificate
 	CertPEM  []byte
 	KeyPEM   []byte
-	Key      crypto.Signer // root private key, signs forged leaf certificates
+	Key      crypto.Signer // root key, signs forged leaves
 	LeafKey  crypto.Signer // key shared by all forged leaves
 	LeafType string
 
-	certPath string
-	keyPath  string
+	CertPath string
+	KeyPath  string
 
 	mu    sync.Mutex
-	cache map[string]*cachedCert
-	pool  *x509.CertPool // client-trust bundle: leaf chain verification helper
+	cache map[string]cachedCert
 }
 
 type cachedCert struct {
@@ -52,21 +53,24 @@ type cachedCert struct {
 	expires time.Time
 }
 
-// loadOrCreateCA loads <dir>/cealproxy-ca.{crt,key}, creating a fresh root when
-// missing or unreadable.
-func loadOrCreateCA(dir, leafType string, logf func(string, ...any)) (*CA, error) {
+// LoadOrCreate loads <dir>/cealproxy-ca.{crt,key}, creating a fresh root when
+// missing or unreadable. logf receives human-readable progress lines.
+func LoadOrCreate(dir, leafType string, logf func(string, ...any)) (*CA, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
 	ca := &CA{
 		Dir:      dir,
-		certPath: filepath.Join(dir, caCertFile),
-		keyPath:  filepath.Join(dir, caKeyFile),
-		cache:    map[string]*cachedCert{},
+		CertPath: filepath.Join(dir, CertFile),
+		KeyPath:  filepath.Join(dir, KeyFile),
+		cache:    map[string]cachedCert{},
 		LeafType: leafType,
 	}
-	certPEM, errC := os.ReadFile(ca.certPath)
-	keyPEM, errK := os.ReadFile(ca.keyPath)
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	certPEM, errC := os.ReadFile(ca.CertPath)
+	keyPEM, errK := os.ReadFile(ca.KeyPath)
 	if errC == nil && errK == nil {
 		if err := ca.parse(certPEM, keyPEM); err == nil {
 			return ca, nil
@@ -77,7 +81,7 @@ func loadOrCreateCA(dir, leafType string, logf func(string, ...any)) (*CA, error
 	if err := ca.generate(); err != nil {
 		return nil, err
 	}
-	logf("已生成新的根证书: %s", ca.certPath)
+	logf("已生成新的根证书: %s", ca.CertPath)
 	return ca, nil
 }
 
@@ -137,14 +141,8 @@ func (ca *CA) parse(certPEM, keyPEM []byte) error {
 	if !bytes.Equal(certPub, keyPub) {
 		return errors.New("CA 证书与私钥不匹配")
 	}
-	ca.Cert = cert
-	ca.CertPEM = certPEM
-	ca.KeyPEM = keyPEM
-	ca.Key = key
-	if err := ca.initLeafKey(); err != nil {
-		return err
-	}
-	return nil
+	ca.Cert, ca.CertPEM, ca.KeyPEM, ca.Key = cert, certPEM, keyPEM, key
+	return ca.initLeafKey()
 }
 
 // generate creates a brand new root certificate (ECDSA P-256, 10 years).
@@ -157,11 +155,11 @@ func (ca *CA) generate() error {
 	if err != nil {
 		return err
 	}
-	now := time.Now()
 	skid, err := subjectKeyID(&key.PublicKey)
 	if err != nil {
 		return err
 	}
+	now := time.Now()
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
 		Subject: pkix.Name{
@@ -182,7 +180,7 @@ func (ca *CA) generate() error {
 	if err != nil {
 		return err
 	}
-	cert, err := x509.ParseCertificate(der)
+	parsed, err := x509.ParseCertificate(der)
 	if err != nil {
 		return err
 	}
@@ -190,44 +188,41 @@ func (ca *CA) generate() error {
 	if err != nil {
 		return err
 	}
-	ca.Cert = cert
+	ca.Cert = parsed
 	ca.CertPEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	ca.KeyPEM = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
 	ca.Key = key
-	if err := writeFileAtomic(ca.certPath, ca.CertPEM); err != nil {
+	if err := writeFileAtomic(ca.CertPath, ca.CertPEM); err != nil {
 		return err
 	}
-	if err := os.WriteFile(ca.keyPath, ca.KeyPEM, 0o600); err != nil {
+	if err := os.WriteFile(ca.KeyPath, ca.KeyPEM, 0o600); err != nil {
 		return err
 	}
 	return ca.initLeafKey()
 }
 
 func (ca *CA) initLeafKey() error {
-	switch strings.ToLower(ca.LeafType) {
-	case "rsa":
+	if strings.EqualFold(ca.LeafType, "rsa") {
 		k, err := rsa.GenerateKey(rand.Reader, 2048)
 		if err != nil {
 			return err
 		}
-		ca.LeafKey = k
-		ca.LeafType = "rsa"
-	default:
-		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if err != nil {
-			return err
-		}
-		ca.LeafKey = k
-		ca.LeafType = "ecdsa"
+		ca.LeafKey, ca.LeafType = k, "rsa"
+		return nil
 	}
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return err
+	}
+	ca.LeafKey, ca.LeafType = k, "ecdsa"
 	return nil
 }
 
 // LeafCert returns a cached (or freshly minted) certificate for host.
 func (ca *CA) LeafCert(host string) (*tls.Certificate, error) {
-	host = normalizeHost(host)
-	if host == "" {
-		return nil, errors.New("空主机名")
+	host, err := NormalizeHost(host)
+	if err != nil {
+		return nil, err
 	}
 	ca.mu.Lock()
 	if c, ok := ca.cache[host]; ok && time.Now().Before(c.expires) {
@@ -241,16 +236,43 @@ func (ca *CA) LeafCert(host string) (*tls.Certificate, error) {
 		return nil, err
 	}
 	ca.mu.Lock()
-	if len(ca.cache) > 4096 { // bound memory on long-running sessions
+	if len(ca.cache) > 4096 {
 		for k, v := range ca.cache {
 			if time.Now().After(v.expires) {
 				delete(ca.cache, k)
 			}
 		}
 	}
-	ca.cache[host] = &cachedCert{cert: cert, expires: expires}
+	ca.cache[host] = cachedCert{cert: cert, expires: expires}
 	ca.mu.Unlock()
 	return cert, nil
+}
+
+// NormalizeHost validates and lowercases a host for certificate issuance.
+func NormalizeHost(host string) (string, error) {
+	host = strings.TrimSpace(strings.ToLower(host))
+	if host == "" {
+		return "", errors.New("空主机名")
+	}
+	if strings.HasPrefix(host, "[") {
+		if end := strings.Index(host, "]"); end > 0 {
+			host = host[1:end]
+		}
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if len(host) > 253 {
+		return "", errors.New("主机名过长")
+	}
+	for _, r := range host {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '.', r == '-', r == '_', r == ':':
+		default:
+			return "", fmt.Errorf("主机名含非法字符: %q", host)
+		}
+	}
+	return host, nil
 }
 
 func (ca *CA) issue(host string) (*tls.Certificate, time.Time, error) {
@@ -259,7 +281,7 @@ func (ca *CA) issue(host string) (*tls.Certificate, time.Time, error) {
 		return nil, time.Time{}, err
 	}
 	notBefore := time.Now().Add(-1 * time.Hour)
-	notAfter := notBefore.Add(397 * 24 * time.Hour)
+	notAfter := notBefore.Add(397 * 24 * time.Hour) // browser-accepted maximum
 	cn := host
 	if len(cn) > 64 {
 		cn = cn[:64]
@@ -287,12 +309,71 @@ func (ca *CA) issue(host string) (*tls.Certificate, time.Time, error) {
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	tc := &tls.Certificate{
+	return &tls.Certificate{
 		Certificate: [][]byte{der, ca.Cert.Raw},
 		PrivateKey:  ca.LeafKey,
 		Leaf:        leaf,
+	}, notAfter, nil
+}
+
+// RootPool returns a pool trusting only this CA.
+func (ca *CA) RootPool() (*x509.CertPool, error) {
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(ca.CertPEM) {
+		return nil, errors.New("CA 证书池构建失败")
 	}
-	return tc, notAfter, nil
+	return pool, nil
+}
+
+// SelfTest issues a leaf and verifies it against the root.
+func (ca *CA) SelfTest() error {
+	leaf, err := ca.LeafCert("selftest.cealproxy.local")
+	if err != nil {
+		return err
+	}
+	pool, err := ca.RootPool()
+	if err != nil {
+		return err
+	}
+	parsed, err := x509.ParseCertificate(leaf.Certificate[0])
+	if err != nil {
+		return err
+	}
+	_, err = parsed.Verify(x509.VerifyOptions{
+		Roots:     pool,
+		DNSName:   "selftest.cealproxy.local",
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	})
+	return err
+}
+
+// Export writes a PEM bundle and a DER .cer for other devices.
+func (ca *CA) Export(dir string) (pemPath, derPath string, err error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", "", err
+	}
+	pemPath = filepath.Join(dir, "cealproxy-ca.crt")
+	derPath = filepath.Join(dir, "cealproxy-ca.cer")
+	if err := os.WriteFile(pemPath, ca.CertPEM, 0o644); err != nil {
+		return "", "", err
+	}
+	if err := os.WriteFile(derPath, ca.Cert.Raw, 0o644); err != nil {
+		return "", "", err
+	}
+	return pemPath, derPath, nil
+}
+
+// Fingerprint renders the SHA-1 fingerprint used by Windows certificate UIs.
+func (ca *CA) Fingerprint() string {
+	sum := sha1.Sum(ca.Cert.Raw)
+	var b strings.Builder
+	for i, v := range sum {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		fmt.Fprintf(&b, "%02X", v)
+	}
+	return b.String()
 }
 
 func randomSerial() (*big.Int, error) {
@@ -309,27 +390,36 @@ func subjectKeyID(pub crypto.PublicKey) ([]byte, error) {
 	return sum[:], nil
 }
 
-// RootPool returns a pool trusting only this CA (used by self tests).
-func (ca *CA) RootPool() (*x509.CertPool, error) {
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(ca.CertPEM) {
-		return nil, errors.New("CA 证书池构建失败")
-	}
-	return pool, nil
-}
-
-// Export writes a PEM bundle and a DER .cer next to dir for other devices.
-func (ca *CA) Export(dir string) (pemPath, derPath string, err error) {
+func writeFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", "", err
+		return err
 	}
-	pemPath = filepath.Join(dir, "cealproxy-ca.crt")
-	derPath = filepath.Join(dir, "cealproxy-ca.cer")
-	if err := os.WriteFile(pemPath, ca.CertPEM, 0o644); err != nil {
-		return "", "", err
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
 	}
-	if err := os.WriteFile(derPath, ca.Cert.Raw, 0o644); err != nil {
-		return "", "", err
+	name := tmp.Name()
+	defer os.Remove(name)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
 	}
-	return pemPath, derPath, nil
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	var lastErr error
+	for i := 0; i < 5; i++ {
+		if err := os.Rename(name, path); err == nil {
+			return nil
+		} else {
+			lastErr = err
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return lastErr
 }

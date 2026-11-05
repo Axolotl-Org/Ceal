@@ -1,0 +1,151 @@
+package gui
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os/exec"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Served exposes the controller over HTTP so the same page also works in a
+// normal browser. This is the portable fallback: no WebView2 runtime needed and
+// it works on every OS. The WebView2 host uses direct bindings instead, but the
+// page code is identical (it detects which transport is available).
+type Served struct {
+	ctl     *Controller
+	ln      net.Listener
+	srv     *http.Server
+	Addr    string
+	done    chan struct{}
+	doneOne sync.Once
+}
+
+// ServeHTTP starts the local UI server on 127.0.0.1 with a random port.
+func ServeHTTP(ctl *Controller) (*Served, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, fmt.Errorf("无法启动界面服务: %w", err)
+	}
+	s := &Served{ctl: ctl, ln: ln, Addr: ln.Addr().String(), done: make(chan struct{})}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", s.handleIndex)
+	mux.HandleFunc("/api/", s.handleAPI)
+	s.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = s.srv.Serve(ln) }()
+	return s, nil
+}
+
+// URL is the address to open in a browser.
+func (s *Served) URL() string { return "http://" + s.Addr + "/" }
+
+// Done is closed when the page asks the app to quit.
+func (s *Served) Done() <-chan struct{} { return s.done }
+
+func (s *Served) signalDone() { s.doneOne.Do(func() { close(s.done) }) }
+
+// Close stops the UI server.
+func (s *Served) Close() error {
+	s.signalDone()
+	if s.srv == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return s.srv.Shutdown(ctx)
+}
+
+func (s *Served) handleIndex(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(indexHTML))
+}
+
+// handleAPI maps /api/<command> onto the same controller methods the WebView2
+// bindings call. Query/body arguments mirror the binding signatures.
+func (s *Served) handleAPI(w http.ResponseWriter, r *http.Request) {
+	cmd := strings.TrimPrefix(r.URL.Path, "/api/")
+	q := r.URL.Query()
+	get := func(k, def string) string {
+		if v := q.Get(k); v != "" {
+			return v
+		}
+		return def
+	}
+	writeJSON := func(v any) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(v)
+	}
+
+	switch cmd {
+	case "status":
+		writeJSON(s.ctl.Status())
+	case "start":
+		st, err := s.ctl.Start()
+		writeJSON(result{OK: err == nil, Status: st, Error: errText(err)})
+	case "stop":
+		st, err := s.ctl.Stop()
+		writeJSON(result{OK: err == nil, Status: st, Error: errText(err)})
+	case "install_ca":
+		st, err := s.ctl.InstallCA()
+		writeJSON(result{OK: err == nil, Status: st, Error: errText(err)})
+	case "export_ca":
+		paths, err := s.ctl.ExportCA()
+		writeJSON(result{OK: err == nil, Status: map[string]string{"paths": paths}, Error: errText(err)})
+	case "set_sysproxy":
+		st, err := s.ctl.SetSystemProxy(get("on", "false") == "true")
+		writeJSON(result{OK: err == nil, Status: st, Error: errText(err)})
+	case "update_rules":
+		st, err := s.ctl.UpdateRules()
+		writeJSON(result{OK: err == nil, Status: st, Error: errText(err)})
+	case "list_rules":
+		writeJSON(s.ctl.ListRules(get("filter", "")))
+	case "match":
+		writeJSON(s.ctl.Match(get("host", "")))
+	case "check":
+		writeJSON(s.ctl.Check())
+	case "probe":
+		writeJSON(map[string]string{"result": s.ctl.Probe(get("host", ""))})
+	case "apply":
+		st, err := s.ctl.ApplyConfig(get("listen", s.ctl.cfg.Listen), get("rule_mode", s.ctl.cfg.RuleMode),
+			get("empty_sni", s.ctl.cfg.EmptySNI), get("fallback", "true") == "true")
+		writeJSON(result{OK: err == nil, Status: st, Error: errText(err)})
+	case "quit":
+		writeJSON(map[string]bool{"ok": true})
+		go func() {
+			time.Sleep(200 * time.Millisecond)
+			s.ctl.Close()
+			_ = s.Close()
+		}()
+	default:
+		http.Error(w, "unknown command", http.StatusNotFound)
+	}
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// OpenBrowser launches the default browser at url.
+func OpenBrowser(url string) error {
+	switch runtime.GOOS {
+	case "windows":
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+	case "darwin":
+		return exec.Command("open", url).Start()
+	default:
+		return exec.Command("xdg-open", url).Start()
+	}
+}

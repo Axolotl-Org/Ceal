@@ -7,3 +7,7 @@ dist/cealproxy-data/
 
 # local binaries produced outside dist
 /cealproxy.exe
+/cealproxy-gui.exe
+
+# WebView2 user data folders created by the GUI
+*.exe.WebView2/

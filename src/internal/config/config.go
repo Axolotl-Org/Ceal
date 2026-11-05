@@ -1,4 +1,6 @@
-package main
+// Package config holds the runtime configuration shared by the CLI and GUI
+// front-ends, plus the portable data-directory resolution logic.
+package config
 
 import (
 	"encoding/json"
@@ -10,41 +12,47 @@ import (
 	"time"
 )
 
+// DefaultRulesURL is the upstream Cealing-Host rule source.
+const DefaultRulesURL = "https://cdn.jsdelivr.net/gh/SpaceTimee/Cealing-Host@main/Cealing-Host.json"
+
+// DefaultListen is the local proxy endpoint.
+const DefaultListen = "127.0.0.1:8899"
+
 // Config is the optional runtime configuration. Every field has a sane default,
-// the tool is fully usable without a config file.
+// so both binaries are fully usable without a config file.
 type Config struct {
 	// Listen is the local proxy endpoint browsers/apps should be pointed at.
 	Listen string `json:"listen"`
 
 	// RulesURL is the upstream Cealing-Host rule source used for auto update.
 	RulesURL string `json:"rules_url"`
-	// RulesFile is the local rule file (cache + working copy).
+	// RulesFile overrides the local rule cache path (default: <data>/Cealing-Host.json).
 	RulesFile string `json:"rules_file"`
 	// RulesUpdateHours <= 0 disables the periodic background refresh.
 	RulesUpdateHours float64 `json:"rules_update_hours"`
 
 	// RuleMode decides how the '#' (browser only) and '$' (global only) flags
-	// are honoured. "browser" (default) honours SNI replacement, "global"
-	// honours pure DNS redirection, "all" ignores both flags.
+	// are honoured. "browser" (default), "global" or "all".
 	RuleMode string `json:"rule_mode"`
 
 	// EmptySNI controls what happens when a rule's SNI field is "".
-	// "keep" (default) keeps the original SNI, "random" invents a unique one.
+	// "keep" (default) keeps the original SNI, "random" invents one,
+	// "strip" removes the extension.
 	EmptySNI string `json:"empty_sni"`
 
 	// VerifyUpstream verifies the upstream certificate chain. It is false by
 	// default because a spoofed SNI almost never matches the upstream cert.
 	VerifyUpstream bool `json:"verify_upstream"`
 
-	// FallbackToDNS makes the proxy fall back to the real DNS resolution of the
-	// requested host when the rule target is unreachable. Enabled by default:
-	// a rule IP can be dead (or IPv6-only) while the site itself still works.
+	// FallbackToDNS falls back to the real DNS resolution of the requested host
+	// when the rule target is unreachable.
 	FallbackToDNS bool `json:"fallback_to_dns"`
 
-	// MITMPorts lists the tunnel ports that get TLS interception. An empty list
-	// disables interception entirely.
+	// MITMPorts lists the tunnel ports that get TLS interception. An empty
+	// list disables interception entirely.
 	MITMPorts []int `json:"mitm_ports"`
-	// MITMDisabled records an explicit "no interception" request so normalize()
+
+	// MITMDisabled records an explicit "no interception" request so Normalize
 	// does not silently restore the default port list.
 	MITMDisabled bool `json:"-"`
 
@@ -57,15 +65,11 @@ type Config struct {
 	HandshakeTimeoutSecs int `json:"handshake_timeout_seconds"`
 }
 
-const (
-	defaultRulesURL   = "https://cdn.jsdelivr.net/gh/SpaceTimee/Cealing-Host@main/Cealing-Host.json"
-	defaultListenAddr = "127.0.0.1:8899"
-)
-
-func defaultConfig() *Config {
+// Default returns a configuration with every field populated.
+func Default() *Config {
 	return &Config{
-		Listen:               defaultListenAddr,
-		RulesURL:             defaultRulesURL,
+		Listen:               DefaultListen,
+		RulesURL:             DefaultRulesURL,
 		RulesUpdateHours:     6,
 		RuleMode:             "browser",
 		EmptySNI:             "keep",
@@ -79,11 +83,12 @@ func defaultConfig() *Config {
 	}
 }
 
-// loadConfig reads path when it exists and merges the values into the defaults.
-func loadConfig(path string) (*Config, error) {
-	cfg := defaultConfig()
+// Load reads path when it exists and merges the values into the defaults.
+// An empty path probes the default locations next to the executable.
+func Load(path string) (*Config, error) {
+	cfg := Default()
 	if path == "" {
-		for _, cand := range configCandidates() {
+		for _, cand := range Candidates() {
 			if st, err := os.Stat(cand); err == nil && !st.IsDir() {
 				path = cand
 				break
@@ -103,26 +108,36 @@ func loadConfig(path string) (*Config, error) {
 	if err := json.Unmarshal(data, cfg); err != nil {
 		return nil, fmt.Errorf("解析配置失败 (%s): %w", path, err)
 	}
-	cfg.normalize()
+	cfg.Normalize()
 	return cfg, nil
 }
 
-func configCandidates() []string {
+// Candidates lists the default config file locations.
+func Candidates() []string {
 	var out []string
-	if exe, err := os.Executable(); err == nil {
-		dir := filepath.Dir(exe)
+	for _, dir := range ExecutableDirs() {
 		out = append(out, filepath.Join(dir, "cealproxy.json"))
 	}
 	out = append(out, "cealproxy.json")
 	return out
 }
 
-func (c *Config) normalize() {
+// ExecutableDirs returns the directory of the running binary.
+func ExecutableDirs() []string {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	return []string{filepath.Dir(exe)}
+}
+
+// Normalize clamps every field into a supported value.
+func (c *Config) Normalize() {
 	if strings.TrimSpace(c.Listen) == "" {
-		c.Listen = defaultListenAddr
+		c.Listen = DefaultListen
 	}
 	if strings.TrimSpace(c.RulesURL) == "" {
-		c.RulesURL = defaultRulesURL
+		c.RulesURL = DefaultRulesURL
 	}
 	switch strings.ToLower(strings.TrimSpace(c.RuleMode)) {
 	case "browser", "global", "all":
@@ -150,15 +165,18 @@ func (c *Config) normalize() {
 	}
 }
 
-func (c *Config) dialTimeout() time.Duration {
+// DialTimeout is the TCP connect timeout.
+func (c *Config) DialTimeout() time.Duration {
 	return time.Duration(c.DialTimeoutSeconds) * time.Second
 }
 
-func (c *Config) handshakeTimeout() time.Duration {
+// HandshakeTimeout bounds both the client-side and upstream TLS handshakes.
+func (c *Config) HandshakeTimeout() time.Duration {
 	return time.Duration(c.HandshakeTimeoutSecs) * time.Second
 }
 
-func (c *Config) wantMITM(port string) bool {
+// WantMITM reports whether the given tunnel port gets TLS interception.
+func (c *Config) WantMITM(port string) bool {
 	n, err := strconv.Atoi(port)
 	if err != nil {
 		return false
@@ -171,15 +189,15 @@ func (c *Config) wantMITM(port string) bool {
 	return false
 }
 
-// resolveDataDir picks a writable directory for the CA and the rule cache.
+// ResolveDataDir picks a writable directory for the CA and the rule cache.
 // Preference order: explicit value -> next to the executable -> LOCALAPPDATA.
-func resolveDataDir(expl string) (string, error) {
-	candidates := []string{}
-	if expl != "" {
-		candidates = append(candidates, expl)
+func ResolveDataDir(explicit string) (string, error) {
+	var candidates []string
+	if explicit != "" {
+		candidates = append(candidates, explicit)
 	} else {
-		if exe, err := os.Executable(); err == nil {
-			candidates = append(candidates, filepath.Join(filepath.Dir(exe), "cealproxy-data"))
+		for _, dir := range ExecutableDirs() {
+			candidates = append(candidates, filepath.Join(dir, "cealproxy-data"))
 		}
 		if base := os.Getenv("LOCALAPPDATA"); base != "" {
 			candidates = append(candidates, filepath.Join(base, "CealProxy"))
@@ -188,22 +206,22 @@ func resolveDataDir(expl string) (string, error) {
 	}
 	var lastErr error
 	for _, dir := range candidates {
-		dir, err := filepath.Abs(dir)
+		abs, err := filepath.Abs(dir)
 		if err != nil {
 			lastErr = err
 			continue
 		}
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(abs, 0o755); err != nil {
 			lastErr = err
 			continue
 		}
-		probe := filepath.Join(dir, ".write-test")
+		probe := filepath.Join(abs, ".write-test")
 		if err := os.WriteFile(probe, []byte("ok"), 0o600); err != nil {
 			lastErr = err
 			continue
 		}
 		_ = os.Remove(probe)
-		return dir, nil
+		return abs, nil
 	}
 	return "", fmt.Errorf("找不到可写的数据目录: %v", lastErr)
 }

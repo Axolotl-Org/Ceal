@@ -2,14 +2,21 @@
 
 本地反向代理：**自建根证书剥离 TLS** + **按 Cealing-Host 规则把域名解析到指定 IP** + **按规则替换上游 SNI**。
 
-交付产物是**单文件 portable 可执行档**：`dist\cealproxy.exe`（约 8 MB，无需安装、无需 .NET/运行时，规则文件已内嵌，删掉旁边的所有文件也能跑）。
+两种前端共用同一套内核，均为**单文件 portable 可执行档**：
+
+| 产物 | 说明 |
+| --- | --- |
+| `dist\cealproxy.exe` | 命令行版，约 8.0 MB，无任何运行时依赖 |
+| `dist\cealproxy-gui.exe` | 图形界面版，约 8.4 MB，WebView2 原生窗口；运行时缺失时自动降级为浏览器界面 |
+
+两者都不需要安装、不需要 .NET/Java/VC++ 运行时，规则库已内嵌（删掉同目录其它文件也能跑）。
 
 ```
         浏览器/系统
              │  HTTP / CONNECT
              ▼
     ┌─────────────────────┐
-    │  cealproxy.exe      │  ① 用自签根证书伪造目标站证书（TLS 剥离）
+    │  代理内核            │  ① 用自签根证书伪造目标站证书（TLS 剥离）
     │  127.0.0.1:8899     │  ② 查 Cealing-Host 规则 → 决定 IP 与 SNI
     └─────────────────────┘  ③ 按规则 IP 建连，按规则 SNI 握手
              │  真实 TCP / TLS（SNI 可能已被替换）
@@ -21,24 +28,33 @@
 
 ## 快速开始
 
+### 图形界面（推荐）
+
 ```powershell
-# 1) 生成根证书并安装到「当前用户 → 受信任的根证书颁发机构」
-.\dist\cealproxy.exe ca install
-
-# 2) 启动代理（默认 127.0.0.1:8899，自动拉取最新规则）
-.\dist\cealproxy.exe run
-
-# 3) 把 HTTP 与 HTTPS 代理都指向 127.0.0.1:8899
-#    Windows: 设置 → 网络和 Internet → 代理 → 手动设置代理
-#    或用内置开关（退出时自动还原）：
-.\dist\cealproxy.exe run --system-proxy
+.\dist\cealproxy-gui.exe
 ```
 
-浏览器配好代理后即可访问被规则收录的站点，证书链由本地根证书签发，浏览器地址栏显示正常锁标。
+窗口里依次：**启动代理 → 安装到信任库 → 打开系统代理**。
+
+若双击后没有任何窗口（缺少 WebView2 运行时、受限账户、远程会话等），程序会自动改用浏览器界面，也可显式指定：
+
+```powershell
+.\dist\cealproxy-gui.exe serve
+```
+
+### 命令行
+
+```powershell
+.\dist\cealproxy.exe ca install        # 生成根证书并装进当前用户信任库
+.\dist\cealproxy.exe run               # 启动代理（默认 127.0.0.1:8899）
+.\dist\cealproxy.exe run --system-proxy # 顺带接管 Windows 系统代理（退出还原）
+```
+
+浏览器/系统的 HTTP 与 HTTPS 代理都填 `127.0.0.1:8899`。
 
 ---
 
-## 命令一览
+## 命令一览（CLI）
 
 | 命令 | 作用 |
 | --- | --- |
@@ -72,6 +88,26 @@
 
 ---
 
+## 图形界面
+
+四个页签：
+
+- **概览**：代理地址、根证书状态（一键安装/导出）、规则数量与更新时间、系统代理开关、实时计数器、运行日志。
+- **规则**：155 条规则表格，支持关键字即时过滤。
+- **诊断**：域名匹配测试（查看会命中哪条规则、替换成什么 SNI/IP）+ 实际连通性探测 + 一键自检。
+- **设置**：监听地址、规则模式、空 SNI 策略、DNS 回退开关；保存后自动重启代理生效。
+
+界面本身是一张内嵌 HTML，通过两种传输方式驱动 Go 内核：
+
+1. **WebView2 原生窗口**（默认，Windows）：Go 用 `Bind` 暴露 `fn_*` 函数，页面同步调用。
+2. **HTTP API**（自动降级 / `serve` 子命令 / 非 Windows）：界面服务监听 `127.0.0.1` 随机端口，页面走 `/api/*`。
+
+两条路径调用的是同一个 `Controller`，因此功能与行为完全一致——这也是它能在没有 WebView2 的环境（含 Linux/macOS 的 CLI 版）继续可用的原因。
+
+> WebView2 运行时：Windows 10/11 通常已随 Edge 预装。若缺失，从微软官网安装 "Evergreen WebView2 Runtime" 即可；不装也能用浏览器模式。
+
+---
+
 ## 规则来源与更新
 
 - 默认源：`https://cdn.jsdelivr.net/gh/SpaceTimee/Cealing-Host@main/Cealing-Host.json`
@@ -94,7 +130,7 @@
 
 1. **域名匹配数组**：`*` 匹配任意长度任意字符（包含点）；`^` 之后是排除项；以 `^` 开头的整条忽略（注释）；以 `#` 开头的仅浏览器模式生效；以 `$` 开头的仅全局模式生效。
 2. **SNI**：`""` 表示「按策略处理」（默认保留原域名）；`null` 表示彻底移除 SNI 扩展；其它字符串即替换为该值。
-3. **目标 IP 或域名**：IPv6 用方括号；可填域名（启动后自动解析并缓存 5 分钟）；空字符串表示直接用系统 DNS。
+3. **目标 IP 或域名**：IPv6 用方括号；可填域名（自动解析并缓存 5 分钟）；空字符串表示直接用系统 DNS。
 
 ### 规则标记与 `--rule-mode`
 
@@ -130,89 +166,114 @@ Cealing-Host 的 `#` / `$` 前缀区分「仅浏览器伪造」和「仅全局�
 
 - 首次运行自动生成：`cealproxy-data\cealproxy-ca.crt` / `.key`（ECDSA P-256，10 年，CN=`CealProxy Local Root CA`）。
 - 私钥只保存在本机数据目录，**不要外传**；泄露等同于该根证书对所有站点失守。
-- `cealproxy ca export` 可直接把 `.cer` 拷到手机安装（Android/iOS 需在系统设置里再手动信任一次）。
+- `ca export` 可直接把 `.cer` 拷到手机安装（Android/iOS 需在系统设置里再手动信任一次）。
 
 ---
 
-## 配置文件
+## 源码结构
 
-可选的 `cealproxy.json`（exe 同目录），全部字段都有默认值，缺省即可用：
-
-```json
-{
-  "listen": "127.0.0.1:8899",
-  "rules_url": "https://cdn.jsdelivr.net/gh/SpaceTimee/Cealing-Host@main/Cealing-Host.json",
-  "rules_update_hours": 6,
-  "rule_mode": "browser",
-  "empty_sni": "keep",
-  "verify_upstream": false,
-  "fallback_to_dns": true,
-  "mitm_ports": [443],
-  "log_level": "info",
-  "dial_timeout_seconds": 15,
-  "upstream_idle_seconds": 90,
-  "handshake_timeout_seconds": 15
-}
+```
+src/
+├─ cmd/
+│  ├─ cealproxy/                命令行入口
+│  │  ├─ main.go                子命令分发（run/ca/rules/check/version）
+│  │  └─ ctl.go                 配置加载 + 命令行覆盖 + 运行时工厂
+│  └─ cealproxy-gui/            图形界面入口（窗口化构建，失败自动降级）
+│
+└─ internal/
+   ├─ app/                      编排层：把 config/cert/rules/proxy 组装成 Runtime
+   │  └─ app.go                 Runtime: Start/Close/Diagnose/ProbeUpstream/系统代理
+   ├─ config/                   配置结构、默认值、命令行无关的目录解析
+   ├─ logging/                  slog 构建（stdout / 文件 / 内存环形缓冲）
+   ├─ rules/
+   │  ├─ rules.go               Rule/RuleSet、通配与排除匹配、JSON 解析（含注释/尾逗号/Base64 容错）
+   │  ├─ store.go               规则源下载、镜像、原子落盘、自动更新、内嵌规则
+   │  ├─ resolver.go            DNS 解析缓存（含 IPv4 优先与测试用 override）
+   │  └─ Cealing-Host.json      内嵌规则快照（go:embed）
+   ├─ cert/                     根证书生成/加载/校验、叶证书签发与缓存
+   ├─ proxy/
+   │  ├─ server.go              CONNECT 处理、TLS 剥离、请求转发、统计计数器
+   │  ├─ dial.go                上游候选地址、SNI 替换、DNS 回退、盲转发
+   │  └─ conn.go                CONNECT 目标解析、WebSocket 桥接、单连接 listener
+   ├─ platform/                 平台隔离：信任库、系统代理、单实例锁
+   │  ├─ platform_windows.go    CryptoAPI → certutil → PowerShell 三级降级 + 注册表
+   │  ├─ platform_other.go      非 Windows 的等价桩（明确的手动指引）
+   │  └─ lock_unix.go           Linux/macOS 的 flock 单实例锁
+   └─ gui/
+      ├─ controller.go          UI 状态机：Start/Stop/InstallCA/UpdateRules/ListRules/Match/Check/Apply
+      ├─ serve.go               HTTP 传输（浏览器模式与自动降级）
+      ├─ run_windows.go         WebView2 宿主 + fn_* 绑定
+      ├─ run_other.go           非 Windows 的提示
+      ├─ browser.go             浏览器模式启动流程
+      ├─ msgbox_windows.go      窗口化构建的错误弹窗
+      ├─ json.go                统一结果封包
+      └─ index.html             界面（内嵌，双传输共用）
 ```
 
-命令行参数优先级高于配置文件。
+分层约定：
 
----
+- `internal/*` 之间**单向依赖**：`cmd → app → {proxy, cert, rules, config, platform, logging}`，
+  `gui → app`，`proxy → {cert, rules, config}`。底层不反向依赖 UI。
+- 平台差异全部收敛在 `platform/`，业务代码不出现 `runtime.GOOS` 分支。
+- UI 的所有能力都通过 `gui.Controller` 暴露，因此可脱离窗口单测（见 `gui_test.go`）。
 
-## 从源码构建
+### 从源码构建
 
 ```powershell
 # 需要 Go 1.22+。若把 Go 解压到 .toolchain\go，脚本会自动使用这份便携工具链。
 .\build.ps1
 ```
 
-脚本会依次执行 `go vet`、`go test`、`go build -trimpath -ldflags "-s -w"`，产物输出到 `dist\`：
+脚本依次执行 `go vet ./src/...`、`go test ./src/...`，然后产出两个可执行档：
 
 ```
 dist\
-├─ cealproxy.exe            ← 单文件可执行，唯一的必需产物
-├─ Cealing-Host.json        ← 可编辑的规则副本（可选，删掉则用内嵌规则）
+├─ cealproxy.exe            CLI（必需的产物之一）
+├─ cealproxy-gui.exe        GUI（必需的产物之二）
+├─ Cealing-Host.json        可编辑的规则副本（可选）
+├─ cealproxy.example.json   配置样例
 └─ README.md
 ```
 
-首次运行 `dist\cealproxy.exe` 会在同目录创建 `cealproxy-data\`（根证书 + 规则缓存）。
+> GUI 依赖 `github.com/jchv/go-webview2`（纯 Go，无 CGO，WebView2Loader 内存加载，不需要附带 DLL），
+> 因此 `CGO_ENABLED=0` 依然可以编译出单个 exe。
 
-### 目录结构
+### 测试
 
-| 文件 | 内容 |
+```powershell
+.\toolchain\go\bin\go.exe test ./src/...
+```
+
+| 包 | 覆盖内容 |
 | --- | --- |
-| `main.go` | CLI 入口、子命令、自检、横幅与统计 |
-| `config.go` | 配置结构与默认值、数据目录选择 |
-| `rules.go` | 规则解析（含注释/尾逗号/Base64 容错）、通配符与排除匹配、下载与镜像、DNS 缓存 |
-| `ca.go` | 根证书生成/加载/校验、叶证书签发与缓存 |
-| `proxy.go` | HTTP/CONNECT 处理、TLS 剥离、上游拨号与 SNI 替换、回退、WebSocket 桥接、盲转发 |
-| `trust_windows.go` | 根证书安装/移除/检测（CryptoAPI → certutil → PowerShell 三级降级） |
-| `sysproxy_windows.go` | Windows 系统代理读写（注册表 + `reg.exe` 降级）、单实例锁 |
-| `*_other.go` | 非 Windows 平台的等价桩实现 |
-| `proxy_test.go` | 规则匹配、SNI 替换、SNI 移除、空 SNI、回退、盲转发、WebSocket 测试 |
+| `rules` | 通配/排除/`#`·`$` 标记/首条优先、真实规则解析、宽松 JSON、镜像展开、坏缓存回退内嵌 |
+| `cert` | 根证书生成与复用、损坏自动重建、叶证书链校验、397 天限制、IP SAN、缓存、TLS 握手、导出 |
+| `config` | 默认值、非法值收敛、`mitm_ports` 语义、文件合并、坏 JSON 报错、数据目录可写 |
+| `proxy` | SNI 替换（探针服务器读取 ClientHello 实测）、`null` 移除 SNI、空 SNI 策略、DNS 回退开关、盲转发、WebSocket 升级、请求分流 |
+| `gui` | 控制器生命周期、启动幂等、规则筛选、配置热重启、HTTP API 端点、日志环形缓冲 |
 
 ---
 
 ## 常见问题
 
 **浏览器提示证书错误 / `NET::ERR_CERT_AUTHORITY_INVALID`**
-根证书没装好。执行 `cealproxy ca install`，然后确认 `cealproxy ca info` 里「已安装 : true」。
+根证书没装好。GUI 点「安装到信任库」，或执行 `cealproxy ca install`，再确认 `ca info` 里「已安装 : true」。
 Chrome/Edge 使用 Windows 信任库，装完立即生效；Firefox 若启用了独立证书库，需在 `about:preferences#privacy` → 查看证书 → 证书颁发机构 中手动导入 `cealproxy-ca.crt`。
 
 **`ca install` 报「权限或安全策略限制」**
-三种接口都被系统拒绝，通常是安全软件或受限账户策略所致。此时手工导入即可：双击 `cealproxy-data\cealproxy-ca.crt` → 安装证书 → 当前用户 → 放入「受信任的根证书颁发机构」。
+CryptoAPI、certutil、PowerShell 三条路径都被系统拒绝，通常是安全软件或受限账户策略所致。此时手工导入即可：双击 `cealproxy-data\cealproxy-ca.crt` → 安装证书 → 当前用户 → 放入「受信任的根证书颁发机构」。
+
+**GUI 双击没反应 / 没有窗口**
+程序会自动降级到浏览器界面并打印地址；若浏览器也没弹出，用 `cealproxy-gui.exe serve` 手动打开提示的 URL。根因一般是 WebView2 运行时缺失或当前会话不允许创建窗口（RDP/服务会话）。
 
 **某些站点 502**
 看日志里的 `上游请求失败`：
 - `规则目标不可达，已回退到真实 DNS` —— 该规则的 IP 已失效，回退后一般仍能访问；
 - 若回退也失败，属于原生网络不可达，与代理无关。
-用 `cealproxy rules test <域名>` 可确认命中哪条规则。
-
-**想看上游到底发了什么 SNI**
-`cealproxy run --log-level debug`，替换成功时会打印 `SNI 替换` 相关计数；测试里也有一台会回显 ClientHello SNI 的探针服务器（`proxy_test.go`）。
+GUI 的「诊断 → 域名匹配测试」可确认命中哪条规则。
 
 **能不能给局域网/手机用**
-`--listen 0.0.0.0:8899`，然后在手机 WiFi 里把代理指向本机 IP，并从 `cealproxy ca export` 导出的 `.cer` 安装根证书。
+`--listen 0.0.0.0:8899`（或 GUI 设置里改监听地址），然后在手机 WiFi 里把代理指向本机 IP，并从 `ca export` 导出的 `.cer` 安装根证书。
 注意：这等于把一个能解密 HTTPS 的入口暴露在局域网里，请只在可信网络内使用。
 
 ---
