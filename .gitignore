@@ -1,0 +1,9 @@
+# build cache / local runtime state / portable toolchain
+.cache/
+.toolchain/
+cealproxy-data/
+dist/cealproxy-data/
+*.log
+
+# local binaries produced outside dist
+/cealproxy.exe

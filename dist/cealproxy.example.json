@@ -1,0 +1,14 @@
+{
+  "listen": "127.0.0.1:8899",
+  "rules_url": "https://cdn.jsdelivr.net/gh/SpaceTimee/Cealing-Host@main/Cealing-Host.json",
+  "rules_update_hours": 6,
+  "rule_mode": "browser",
+  "empty_sni": "keep",
+  "verify_upstream": false,
+  "fallback_to_dns": true,
+  "mitm_ports": [443],
+  "log_level": "info",
+  "dial_timeout_seconds": 15,
+  "upstream_idle_seconds": 90,
+  "handshake_timeout_seconds": 15
+}
