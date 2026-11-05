@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -109,6 +110,24 @@ func (s *Served) handleAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(result{OK: err == nil, Status: st, Error: errText(err)})
 	case "list_rules":
 		writeJSON(s.ctl.ListRules(get("filter", "")))
+	case "logs":
+		after, _ := strconv.ParseUint(get("after", "0"), 10, 64)
+		limit, _ := strconv.Atoi(get("limit", "500"))
+		writeJSON(s.ctl.Logs(LogQuery{
+			After:  after,
+			Level:  get("level", ""),
+			Search: get("search", ""),
+			Limit:  limit,
+		}))
+	case "set_log_level":
+		page, err := s.ctl.SetLogLevel(get("level", "info"))
+		writeJSON(result{OK: err == nil, Status: page, Error: errText(err)})
+	case "clear_logs":
+		page, err := s.ctl.ClearLogs()
+		writeJSON(result{OK: err == nil, Status: page, Error: errText(err)})
+	case "export_logs":
+		path, err := s.ctl.ExportLogs(get("path", ""))
+		writeJSON(result{OK: err == nil, Status: map[string]string{"path": path}, Error: errText(err)})
 	case "match":
 		writeJSON(s.ctl.Match(get("host", "")))
 	case "check":

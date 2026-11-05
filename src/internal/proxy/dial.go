@@ -33,6 +33,7 @@ func (s *Server) dialRaw(ctx context.Context, network, addr string) (net.Conn, e
 	cands, err := s.candidates(ctx, host, port, rule, false)
 	if err != nil {
 		s.stats.UpErrors.Add(1)
+		s.log.Warn("上游地址解析失败", "host", host, "port", port, "err", err)
 		return nil, err
 	}
 	return s.dialFirst(ctx, network, cands, rule, host)
@@ -51,15 +52,23 @@ func (s *Server) dialTLS(ctx context.Context, network, addr string) (net.Conn, e
 	} else {
 		s.stats.RuleMiss.Add(1)
 	}
+	// Let the request log line report what actually happened.
+	if tr := traceFrom(ctx); tr != nil {
+		tr.rule = rule
+	}
 	cands, err := s.candidates(ctx, host, port, rule, true)
 	if err != nil {
 		s.stats.UpErrors.Add(1)
+		s.log.Warn("上游地址解析失败", "host", host, "port", port, "err", err)
 		return nil, err
 	}
 	conn, err := s.dialFirst(ctx, network, cands, rule, host)
 	if err != nil {
 		s.stats.UpErrors.Add(1)
 		return nil, err
+	}
+	if tr := traceFrom(ctx); tr != nil && len(cands) > 0 {
+		tr.setDial(conn.RemoteAddr().String())
 	}
 	return conn, nil
 }
@@ -70,15 +79,26 @@ func (s *Server) dialTLS(ctx context.Context, network, addr string) (net.Conn, e
 func (s *Server) dialFirst(ctx context.Context, network string, cands []dialCandidate, rule *rules.Rule, host string) (net.Conn, error) {
 	d := &net.Dialer{Timeout: s.cfg.DialTimeout(), KeepAlive: 30 * time.Second}
 	var lastErr error
+
 	for i, c := range cands {
+		start := time.Now()
+		s.log.Debug("尝试连接上游",
+			"host", host, "try", i+1, "of", len(cands),
+			"addr", c.addr, "sni", displaySNI(c.sni), "fallback", c.fallback, "tls", c.useTLS)
+
 		raw, err := d.DialContext(ctx, network, c.addr)
 		if err != nil {
 			lastErr = fmt.Errorf("连接 %s 失败: %w", c.addr, err)
+			s.log.Warn("TCP 连接失败", "host", host, "addr", c.addr,
+				"elapsed", time.Since(start).Round(time.Millisecond), "err", err)
 			continue
 		}
 		if !c.useTLS {
+			s.log.Debug("TCP 已连接", "host", host, "addr", c.addr,
+				"elapsed", time.Since(start).Round(time.Millisecond))
 			return raw, nil
 		}
+
 		conn := tls.Client(raw, &tls.Config{
 			ServerName:         c.sni,
 			InsecureSkipVerify: !s.cfg.VerifyUpstream,
@@ -89,20 +109,42 @@ func (s *Server) dialFirst(ctx context.Context, network string, cands []dialCand
 		cancel()
 		if err != nil {
 			raw.Close()
-			lastErr = fmt.Errorf("TLS 握手失败 (SNI=%q, 目标=%s): %w", c.sni, c.addr, err)
+			lastErr = fmt.Errorf("TLS 握手失败 (SNI=%q, 目标=%s): %w", displaySNI(c.sni), c.addr, err)
+			s.log.Warn("上游 TLS 握手失败",
+				"host", host, "addr", c.addr, "sni", displaySNI(c.sni),
+				"elapsed", time.Since(start).Round(time.Millisecond), "err", err)
 			continue
 		}
+
+		st := conn.ConnectionState()
+		attrs := []any{
+			"host", host,
+			"addr", c.addr,
+			"sni", displaySNI(st.ServerName),
+			"version", tlsVersionName(st.Version),
+			"cipher", tls.CipherSuiteName(st.CipherSuite),
+			"alpn", st.NegotiatedProtocol,
+			"replaced", st.ServerName != host,
+			"elapsed", time.Since(start).Round(time.Millisecond),
+		}
+		if len(st.PeerCertificates) > 0 {
+			attrs = append(attrs, "peer_cn", st.PeerCertificates[0].Subject.CommonName)
+		}
+		s.log.Debug("上游 TLS 握手完成", attrs...)
+
 		if c.sni != host {
 			s.stats.SNIReplaced.Add(1)
-			s.log.Debug("上游 SNI 已替换", "host", host, "sni", c.sni, "addr", c.addr)
+			s.log.Info("已替换上游 SNI", "host", host, "sni", displaySNI(c.sni), "addr", c.addr)
 		}
 		if c.fallback {
-			s.log.Warn("规则目标不可达，已回退到真实 DNS", "host", host, "addr", c.addr, "rule", ruleDescription(rule))
+			s.log.Warn("规则目标不可达，已回退到真实 DNS",
+				"host", host, "addr", c.addr, "rule", ruleDescription(rule))
 		} else if i > 0 {
-			s.log.Debug("使用备用地址", "host", host, "addr", c.addr)
+			s.log.Info("使用备用地址", "host", host, "addr", c.addr)
 		}
 		return conn, nil
 	}
+
 	if lastErr == nil {
 		lastErr = errors.New("没有可用的上游地址")
 	}
@@ -129,6 +171,9 @@ func (s *Server) candidates(ctx context.Context, host, port string, rule *rules.
 			target = rule.Target
 		}
 		ruleSNI = s.pickSNI(host, rule)
+		s.log.Debug("规则决定上游参数",
+			"host", host, "rule", truncateURL(rule.Raw),
+			"target", target, "sni", displaySNI(ruleSNI), "empty_sni_policy", s.cfg.EmptySNI)
 	}
 
 	if ip := rules.ParseIPLiteral(target); ip != nil {
@@ -137,6 +182,9 @@ func (s *Server) candidates(ctx context.Context, host, port string, rule *rules.
 		ips, err := s.res.Lookup(ctx, target)
 		if err != nil && (rule == nil || !s.cfg.FallbackToDNS) {
 			return nil, fmt.Errorf("解析 %s 失败: %w", target, err)
+		}
+		if err == nil {
+			s.log.Debug("解析规则目标", "target", target, "ips", ipStrings(ips))
 		}
 		for _, ip := range ips {
 			add(rules.JoinHostPort(ip.String(), port), ruleSNI, false)
@@ -149,9 +197,12 @@ func (s *Server) candidates(ctx context.Context, host, port string, rule *rules.
 	// Fallback: real DNS for the original host, keeping the original SNI.
 	if rule != nil && s.cfg.FallbackToDNS && target != host {
 		if ips, err := s.res.Lookup(ctx, host); err == nil {
+			s.log.Debug("准备回退地址", "host", host, "ips", ipStrings(ips))
 			for _, ip := range ips {
 				add(rules.JoinHostPort(ip.String(), port), host, true)
 			}
+		} else {
+			s.log.Debug("回退地址解析失败", "host", host, "err", err)
 		}
 	}
 	return out, nil
@@ -181,14 +232,22 @@ func (s *Server) pickSNI(host string, rule *rules.Rule) string {
 }
 
 // blindTunnel relays raw bytes for CONNECT ports that are not intercepted.
-func (s *Server) blindTunnel(clientConn net.Conn, br readerWithRead, host, port string) {
+func (s *Server) blindTunnel(clientConn net.Conn, br readerWithRead, host, port string, tr *trace) {
 	defer clientConn.Close()
+	var connErr error
+	defer func() {
+		recoverToLog(tr.logger(), "blindTunnel", nil)
+		tr.done(connErr)
+	}()
+
 	rule := s.rules.Current().Match(host, s.cfg.RuleMode)
 	if rule != nil {
 		s.stats.RuleHit.Add(1)
 	} else {
 		s.stats.RuleMiss.Add(1)
 	}
+	tr.ruleHit(rule)
+
 	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.DialTimeout())
 	defer cancel()
 	dialTarget := host
@@ -197,31 +256,40 @@ func (s *Server) blindTunnel(clientConn net.Conn, br readerWithRead, host, port 
 	}
 	addr, err := s.resolveOne(ctx, dialTarget, port)
 	if err != nil {
-		s.log.Warn("隧道解析失败", "host", host, "err", err)
+		connErr = fmt.Errorf("隧道解析失败: %w", err)
+		tr.logger().Warn("隧道解析失败", "target", dialTarget, "err", err)
 		return
 	}
 	d := &net.Dialer{Timeout: s.cfg.DialTimeout(), KeepAlive: 30 * time.Second}
 	upstream, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		s.log.Warn("隧道连接失败", "target", addr, "err", err)
+		connErr = fmt.Errorf("隧道连接失败: %w", err)
+		tr.logger().Warn("隧道连接失败", "target", addr, "err", err)
 		return
 	}
 	defer upstream.Close()
 	_ = clientConn.SetDeadline(time.Time{})
+	tr.setDial(addr)
+	tr.logger().Debug("盲转发已连接", "upstream", addr, "note", "非 mitm 端口，不做 TLS 剥离/SNI 替换")
 
 	var wg sync.WaitGroup
+	var up, down int64
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, _ = io.Copy(upstream, br)
+		n, _ := io.Copy(upstream, br)
+		up = n
 		closeWrite(upstream)
 	}()
 	go func() {
 		defer wg.Done()
-		_, _ = io.Copy(clientConn, upstream)
+		n, _ := io.Copy(clientConn, upstream)
+		down = n
 		closeWrite(clientConn)
 	}()
 	wg.Wait()
+	tr.bytes = up + down
+	tr.logger().Debug("盲转发字节统计", "sent", up, "recv", down)
 }
 
 // resolveOne maps a target (IP literal or hostname) to a single host:port.
@@ -243,7 +311,29 @@ func ruleDescription(r *rules.Rule) string {
 	if r == nil {
 		return "-"
 	}
-	return r.Raw
+	return truncateURL(r.Raw)
+}
+
+// displaySNI renders an SNI for logs, making the "removed" case obvious.
+func displaySNI(sni string) string {
+	if sni == "" {
+		return "<removed>"
+	}
+	return sni
+}
+
+func ipStrings(ips []net.IP) string {
+	if len(ips) == 0 {
+		return "-"
+	}
+	out := ""
+	for i, ip := range ips {
+		if i > 0 {
+			out += ","
+		}
+		out += ip.String()
+	}
+	return out
 }
 
 func closeWrite(c net.Conn) {

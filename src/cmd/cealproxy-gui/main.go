@@ -53,7 +53,7 @@ func runBrowserMode() {
 
 func runBrowserModeWith(cfg *config.Config, cause error) {
 	if cause != nil {
-		logging.New("info").Warn("WebView2 不可用，改用浏览器界面", "err", cause)
+		logging.Simple("info").Warn("WebView2 不可用，改用浏览器界面", "err", cause)
 	}
 	if err := gui.RunBrowser(cfg); err != nil {
 		fatal(err.Error())

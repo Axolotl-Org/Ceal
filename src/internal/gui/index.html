@@ -110,6 +110,7 @@
 <nav>
   <button class="active" data-page="dash">概览</button>
   <button data-page="rules">规则</button>
+  <button data-page="logs">日志</button>
   <button data-page="tools">诊断</button>
   <button data-page="settings">设置</button>
 </nav>
@@ -187,6 +188,49 @@
     </div>
   </section>
 
+  <!-- 日志 -->
+  <section class="page" id="page-logs">
+    <div class="card" style="margin-bottom:12px">
+      <div class="row">
+        <select id="logLevel" title="日志级别（立即生效）">
+          <option value="debug">debug — 最详细</option>
+          <option value="info">info — 默认</option>
+          <option value="warn">warn — 只看异常</option>
+          <option value="error">error — 只看错误</option>
+        </select>
+        <select id="logFilterLevel" title="只显示该级别及以上">
+          <option value="">全部级别</option>
+          <option value="DBG">debug 及以上</option>
+          <option value="INF">info 及以上</option>
+          <option value="WRN">warn 及以上</option>
+          <option value="ERR">仅 error</option>
+        </select>
+        <input type="text" id="logSearch" placeholder="搜索 host / id / SNI / 错误…" style="flex:1;min-width:200px">
+        <button id="btnLogPause">暂停</button>
+        <button id="btnLogClear">清空显示</button>
+        <button id="btnLogExport">导出</button>
+      </div>
+      <div class="hint" id="logMeta" style="margin-top:8px">—</div>
+    </div>
+
+    <div class="card" style="padding:0;overflow:hidden">
+      <pre class="log" id="logPageBox" style="height:calc(100vh - 300px);border:none;border-radius:0;margin:0">（暂无日志）</pre>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h3>调试提示</h3>
+      <div class="hint">
+        排查某个站点时：把级别切到 <b>debug</b>，在搜索框输入域名，然后复现问题。
+        关注这几行：<span class="mono">CONNECT 建立隧道</span> →
+        <span class="mono">规则决定上游参数</span> →
+        <span class="mono">尝试连接上游</span> →
+        <span class="mono">上游 TLS 握手完成</span> →
+        <span class="mono">请求完成</span>（含状态码、字节数、耗时、上游 IP）。
+        同一次请求的所有行都带同一个 <span class="mono">id=</span>。
+      </div>
+    </div>
+  </section>
+
   <!-- 诊断 -->
   <section class="page" id="page-tools">
     <div class="card">
@@ -256,6 +300,9 @@
 const $ = id => document.getElementById(id);
 let status = null;
 let timer = null;
+let logPaused = false;
+let logShown = [];      // entries currently rendered
+let logMax = 800;       // cap on rendered lines
 
 // ---------------------------------------------------------------- bridge
 // Two transports share one call() surface:
@@ -273,6 +320,12 @@ const api = {
   update_rules:  () => httpGet('update_rules'),
   set_sysproxy:  on => httpGet('set_sysproxy', { on: String(!!on) }),
   list_rules:    filter => httpGet('list_rules', { filter: filter || '' }),
+  logs:          (after, level, search, limit) => httpGet('logs', {
+                   after: String(after || 0), level: level || '', search: search || '',
+                   limit: String(limit || 500) }),
+  set_log_level: level => httpGet('set_log_level', { level }),
+  clear_logs:    () => httpGet('clear_logs'),
+  export_logs:   () => httpGet('export_logs'),
   match:         host => httpGet('match', { host }),
   check:         () => httpGet('check'),
   probe:         host => httpGet('probe', { host }),
@@ -470,12 +523,86 @@ $('btnApply').onclick = withBusy($('btnApply'), async () => {
   if (r.ok) { render(r.status); toast('设置已应用', 'ok'); } else toast(r.error, 'err');
 });
 
+// ---------------------------------------------------------------- logs page
+async function loadLogs(reset) {
+  if (logPaused) return;
+  const after = reset ? 0 : (logShown.length ? logShown[logShown.length - 1].seq : 0);
+  const page = await call('fn_logs',
+    after,
+    $('logFilterLevel').value,
+    $('logSearch').value.trim(),
+    logMax);
+  if (!page || page.error) return;
+
+  if (reset) logShown = [];
+  const incoming = page.entries || [];
+  if (incoming.length) {
+    logShown = logShown.concat(incoming);
+    if (logShown.length > logMax) logShown = logShown.slice(-logMax);
+  }
+  renderLogs(page);
+  if (reset && !$('logLevel').value) $('logLevel').value = page.level || 'info';
+}
+
+function renderLogs(page) {
+  const box = $('logPageBox');
+  if (!logShown.length) {
+    box.textContent = '（暂无日志，启动代理或复现一次请求后出现）';
+  } else {
+    const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 40;
+    box.textContent = logShown.map(e => e.line).join('\n');
+    if (atBottom) box.scrollTop = box.scrollHeight;
+  }
+  if (page) {
+    const parts = [
+      `${logShown.length} 行显示中`,
+      `缓冲 ${page.total} 条`,
+      `级别 ${page.level}`,
+    ];
+    if (page.dropped) parts.push(`已丢弃 ${page.dropped} 条`);
+    parts.push(page.file ? `文件 ${page.file}` : '未写文件');
+    $('logMeta').textContent = parts.join(' · ');
+    if (page.level) $('logLevel').value = page.level;
+  }
+}
+
+$('logLevel').onchange = async e => {
+  const r = await call('fn_set_log_level', e.target.value);
+  if (r.error) toast(r.error, 'err');
+  else toast('日志级别已切换为 ' + e.target.value, 'ok');
+};
+
+$('logFilterLevel').onchange = () => loadLogs(true);
+$('logSearch').oninput = debounce(() => loadLogs(true), 260);
+
+$('btnLogPause').onclick = () => {
+  logPaused = !logPaused;
+  $('btnLogPause').textContent = logPaused ? '继续' : '暂停';
+  $('btnLogPause').classList.toggle('primary', logPaused);
+  if (!logPaused) loadLogs(false);
+};
+
+$('btnLogClear').onclick = async () => {
+  const r = await call('fn_clear_logs');
+  if (r.error) return toast(r.error, 'err');
+  logShown = [];
+  renderLogs(r.status);
+  toast('已清空日志缓冲（文件保留）', 'ok');
+};
+
+$('btnLogExport').onclick = async () => {
+  const r = await call('fn_export_logs');
+  if (r.error) return toast(r.error, 'err');
+  toast('日志已导出:\n' + (r.status?.path || ''), 'ok');
+};
+
 document.querySelectorAll('nav button').forEach(btn => {
   btn.onclick = () => {
     document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b === btn));
     document.querySelectorAll('.page').forEach(p =>
       p.classList.toggle('active', p.id === 'page-' + btn.dataset.page));
     if (btn.dataset.page === 'rules' && !$('ruleBody').children.length) loadRules();
+    if (btn.dataset.page === 'logs') loadLogs(true);
   };
 });
 

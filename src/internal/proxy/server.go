@@ -135,11 +135,13 @@ func (s *Server) Close() error {
 	if s.tr != nil {
 		s.tr.CloseIdleConnections()
 	}
+	s.log.Debug("代理监听已关闭", "addr", s.Addr())
 	return nil
 }
 
 // ServeHTTP dispatches CONNECT tunnels and plain forwarding requests.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	defer recoverToLog(s.log, "ServeHTTP", nil)
 	if r.Method == http.MethodConnect {
 		s.handleConnect(w, r)
 		return
@@ -151,45 +153,70 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	host, port, err := SplitHostPort(r.Host, "443")
 	if err != nil {
+		s.log.Warn("CONNECT 目标无效", "target", r.Host, "err", err)
 		http.Error(w, "bad CONNECT target", http.StatusBadRequest)
 		return
 	}
 	hj, ok := w.(http.Hijacker)
 	if !ok {
+		s.log.Error("连接不支持 hijack")
 		http.Error(w, "hijack unsupported", http.StatusInternalServerError)
 		return
 	}
 	clientConn, rw, err := hj.Hijack()
 	if err != nil {
-		s.log.Warn("hijack 失败", "err", err)
+		s.log.Warn("hijack 失败", "host", host, "err", err)
 		return
 	}
 	if _, err := rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+		s.log.Debug("回写 CONNECT 响应失败", "host", host, "err", err)
 		clientConn.Close()
 		return
 	}
 	if err := rw.Flush(); err != nil {
+		s.log.Debug("刷新 CONNECT 响应失败", "host", host, "err", err)
 		clientConn.Close()
 		return
 	}
 	s.stats.TunnelTotal.Add(1)
 
-	if s.cfg.WantMITM(port) && rules.ParseIPLiteral(host) == nil {
-		go s.mitm(clientConn, rw.Reader, host, port)
+	mitm := s.cfg.WantMITM(port) && rules.ParseIPLiteral(host) == nil
+	mode := "tunnel"
+	if mitm {
+		mode = "mitm"
+	}
+	tr := newTrace(s.log, host, port, mode)
+	tr.logger().Info("CONNECT 建立隧道",
+		"client", clientConn.RemoteAddr().String(),
+		"mitm", mitm, "rule_mode", s.cfg.RuleMode)
+
+	if mitm {
+		go s.mitm(clientConn, rw.Reader, host, port, tr)
 		return
 	}
-	go s.blindTunnel(clientConn, rw.Reader, host, port)
+	go s.blindTunnel(clientConn, rw.Reader, host, port, tr)
 }
 
 // mitm terminates TLS with a forged certificate and speaks HTTP/1.1 upstream.
-func (s *Server) mitm(clientConn net.Conn, br io.Reader, host, port string) {
+func (s *Server) mitm(clientConn net.Conn, br io.Reader, host, port string, tr *trace) {
 	defer clientConn.Close()
+	var connErr error
+	defer func() {
+		recoverToLog(tr.logger(), "mitm", nil)
+		tr.done(connErr)
+	}()
 	s.stats.MITMTotal.Add(1)
 
 	certForHost, err := s.ca.LeafCert(host)
 	if err != nil {
-		s.log.Warn("签发证书失败", "host", host, "err", err)
+		connErr = fmt.Errorf("签发证书失败: %w", err)
+		tr.logger().Error("签发证书失败", "err", err)
 		return
+	}
+	if leaf := certForHost.Leaf; leaf != nil {
+		tr.logger().Debug("已签发叶证书",
+			"cn", leaf.Subject.CommonName, "not_after", leaf.NotAfter.Format("2006-01-02"),
+			"dns", leaf.DNSNames, "serial", leaf.SerialNumber.Text(16))
 	}
 	tcfg := &tls.Config{
 		Certificates: []tls.Certificate{*certForHost},
@@ -199,16 +226,22 @@ func (s *Server) mitm(clientConn net.Conn, br io.Reader, host, port string) {
 	_ = clientConn.SetDeadline(time.Now().Add(s.cfg.HandshakeTimeout()))
 	tlsConn := tls.Server(&bufferedConn{Conn: clientConn, r: br}, tcfg)
 	if err := tlsConn.Handshake(); err != nil {
-		s.log.Debug("客户端 TLS 握手失败", "host", host, "err", err)
+		connErr = fmt.Errorf("客户端 TLS 握手失败: %w", err)
+		tr.logger().Warn("客户端 TLS 握手失败", "err", err)
 		return
 	}
 	_ = tlsConn.SetDeadline(time.Time{})
+	state := tlsConn.ConnectionState()
+	tr.logger().Debug("客户端 TLS 握手完成",
+		"version", tlsVersionName(state.Version), "cipher", tls.CipherSuiteName(state.CipherSuite),
+		"alpn", state.NegotiatedProtocol, "sni", state.ServerName)
 
-	h := &mitmHandler{srv: s, host: host, port: port}
+	h := &mitmHandler{srv: s, host: host, port: port, tr: tr}
 	inner := &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: 30 * time.Second,
 		IdleTimeout:       90 * time.Second,
+		ErrorLog:          newServerErrorLog(tr.logger()),
 	}
 	_ = inner.Serve(newSingleConnListener(tlsConn))
 	_ = inner.Close()
@@ -219,6 +252,7 @@ type mitmHandler struct {
 	srv  *Server
 	host string
 	port string
+	tr   *trace
 }
 
 func (h *mitmHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -229,21 +263,25 @@ func (h *mitmHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r.URL.Scheme = scheme
 	r.URL.Host = net.JoinHostPort(h.host, h.port)
 	r.RequestURI = ""
-	h.srv.forward(w, r)
+	h.srv.forward(w, r, h.tr)
 }
 
 // handlePlainHTTP forwards a non-CONNECT request (http://host/path).
 func (s *Server) handlePlainHTTP(w http.ResponseWriter, r *http.Request) {
 	if !r.URL.IsAbs() {
+		s.log.Warn("非代理格式请求", "method", r.Method, "url", r.URL.String(),
+			"remote", r.RemoteAddr)
 		http.Error(w, "this is a proxy endpoint; absolute URL required", http.StatusBadRequest)
 		return
 	}
 	r.RequestURI = ""
-	s.forward(w, r)
+	host := rules.NormalizeHost(r.URL.Hostname())
+	tr := newTrace(s.log, host, defaultPort(r.URL.Scheme), "http")
+	s.forward(w, r, tr)
 }
 
 // forward relays one request/response pair through the upstream transport.
-func (s *Server) forward(w http.ResponseWriter, r *http.Request) {
+func (s *Server) forward(w http.ResponseWriter, r *http.Request, tr *trace) {
 	host := rules.NormalizeHost(r.URL.Hostname())
 	if host == "" {
 		http.Error(w, "bad target host", http.StatusBadRequest)
@@ -260,18 +298,27 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request) {
 	} else {
 		removeHopByHop(outReq.Header)
 	}
+	tr.logger().Debug("转发请求",
+		"method", r.Method, "url", truncateURL(r.URL.String()),
+		"proto", r.Proto, "upgrade", upgrade, "content_length", r.ContentLength)
 
+	start := time.Now()
+	// Stash the trace on the request context so the transport dialers can fill
+	// in the endpoint and rule they actually used.
+	outReq = outReq.WithContext(withTrace(outReq.Context(), tr))
 	resp, err := s.tr.RoundTrip(outReq)
 	if err != nil {
 		s.stats.UpErrors.Add(1)
-		s.log.Warn("上游请求失败", "host", host, "err", err)
+		tr.logger().Warn("上游请求失败", "err", err, "elapsed", time.Since(start).Round(time.Millisecond))
 		http.Error(w, "upstream error: "+err.Error(), http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
+	tr.status = resp.StatusCode
 
 	if resp.StatusCode == http.StatusSwitchingProtocols {
-		s.relayUpgrade(w, resp)
+		tr.logger().Info("协议升级", "upgrade", resp.Header.Get("Upgrade"), "status", resp.StatusCode)
+		s.relayUpgrade(w, resp, tr)
 		return
 	}
 
@@ -291,14 +338,32 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request) {
 		n, rerr := resp.Body.Read(buf)
 		if n > 0 {
 			if _, werr := w.Write(buf[:n]); werr != nil {
+				tr.logger().Debug("回写客户端失败", "err", werr, "sent", tr.bytes)
 				return
 			}
+			tr.bytes += int64(n)
 			if flusher != nil {
 				flusher.Flush()
 			}
 		}
 		if rerr != nil {
-			return
+			if rerr != io.EOF {
+				tr.logger().Debug("读取上游响应中断", "err", rerr, "sent", tr.bytes)
+				return
+			}
+			break
 		}
 	}
+
+	// One line per request: this is the most useful line when debugging a site,
+	// and unlike the connection summary it appears as soon as the body is done
+	// (connections are kept alive and outlive the request).
+	tr.logger().Info("请求完成",
+		"method", r.Method,
+		"path", truncateURL(r.URL.Path),
+		"status", resp.StatusCode,
+		"bytes", tr.bytes,
+		"elapsed", time.Since(start).Round(time.Millisecond),
+		"upstream", firstNonEmptyStr(tr.dial, "-"),
+		"rule", ruleName(tr.rule))
 }

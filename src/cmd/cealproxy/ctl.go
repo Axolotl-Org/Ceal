@@ -28,6 +28,8 @@ type cfgOverrides struct {
 	emptySNI  string
 	logLevel  string
 	logFile   string
+	noLogFile bool
+	logStdout bool
 	noUpdate  bool
 	updateHrs float64
 	noMITM    bool
@@ -76,10 +78,12 @@ func (c *ctl) load() error {
 // runtime builds a ready-to-start app.Runtime.
 func (c *ctl) runtime() (*app.Runtime, error) {
 	rt, err := app.New(app.Options{
-		Config:     c.cfg,
-		DataDir:    c.dataDir,
-		LogFile:    c.cfgFlags.logFile,
-		SkipUpdate: c.cfgFlags.noUpdate,
+		Config:      c.cfg,
+		DataDir:     c.dataDir,
+		LogFile:     c.cfgFlags.logFile,
+		NoFileLog:   c.cfgFlags.noLogFile,
+		LogToStdout: true, // the console front-end always mirrors to the terminal
+		SkipUpdate:  c.cfgFlags.noUpdate,
 	})
 	if err != nil {
 		return nil, err
@@ -100,6 +104,7 @@ func (c *ctl) inspect() (*app.Runtime, error) {
 		Config:           c.cfg,
 		DataDir:          c.dataDir,
 		Log:              logging.Discard(),
+		NoFileLog:        true,
 		NoSingleInstance: true,
 	})
 	if err != nil {
@@ -121,13 +126,14 @@ func usage() {
   cealproxy rules update       立即拉取最新 Cealing-Host 规则
   cealproxy rules list [关键词]  列出规则
   cealproxy rules test <域名>   查看某域名命中的规则、SNI 与目标
+  cealproxy log [选项]         查看 / 跟踪日志 (调试用)
   cealproxy check              自检 (规则/证书/连通性)
   cealproxy version            版本信息
 
 run 选项:
   -l, --listen <addr>     监听地址 (默认 127.0.0.1:8899)
   -c, --config <file>     配置文件 (默认 exe 同目录 cealproxy.json)
-      --data-dir <dir>    数据目录 (根证书/规则缓存)
+      --data-dir <dir>    数据目录 (根证书/规则缓存/日志)
       --rule-mode <m>     browser|global|all (默认 browser)
       --empty-sni <m>     keep|random|strip (默认 keep)
       --no-update         启动时不检查规则更新
@@ -135,8 +141,22 @@ run 选项:
       --no-mitm           关闭 TLS 剥离 (仅 TCP 转发)
       --verify-upstream   校验上游证书 (SNI 伪造时通常不可用)
       --system-proxy      顺带把 Windows 系统代理指向本实例
-      --log-level <lvl>   debug|info|warn|error
-      --log-file <file>   日志写入文件
+      --log-level <lvl>   debug|info|warn|error (默认 info)
+      --log-file <file>   日志文件路径 (默认 <数据目录>/cealproxy.log)
+      --no-log-file       不写日志文件 (只输出到终端)
+
+log 选项:
+  -f, --follow            持续跟踪新日志 (类似 tail -f)
+      --level <lvl>       只看该级别及以上
+      --grep <text>       只显示包含该文本的行
+      --since <dur>       只看最近这段时间 (如 10m, 1h)
+  -n <num>                显示最近多少行 (默认 80)
+      --json              以 JSON 行输出，便于脚本处理
+      --export <file>     把日志导出为报告文件
+      --clear             清空日志文件
+
+  调试建议: 先用 "run --log-level debug" 启动，再另开窗口
+  "cealproxy log -f --level debug --grep <域名>" 跟踪单个站点。
 
 图形界面见 cealproxy-gui.exe（同一套内核，另附 WebView2 界面）。
 `, app.Version)

@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"cealproxy/src/internal/config"
 )
@@ -179,19 +182,145 @@ func TestHTTPAPIEndpoints(t *testing.T) {
 	}
 }
 
-func TestRingBufferKeepsTail(t *testing.T) {
-	b := newRingBuffer(3)
-	for _, s := range []string{"a\n", "b\n", "c\n", "d\n"} {
-		_, _ = b.Write([]byte(s))
-	}
-	got := b.Lines()
-	if len(got) != 3 || got[0] != "b" || got[2] != "d" {
-		t.Errorf("ring buffer tail wrong: %v", got)
-	}
-}
-
 func TestPortOf(t *testing.T) {
 	if got := portOf("127.0.0.1:8899"); got != "8899" {
 		t.Errorf("portOf = %q", got)
+	}
+}
+
+// ---------------------------------------------------------------- logs
+
+func TestLogsCaptureAndFilter(t *testing.T) {
+	c := testController(t)
+	if _, err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	c.logger().Warn("测试告警", "host", "example.test")
+
+	page := c.Logs(LogQuery{})
+	if page.Total == 0 {
+		t.Fatal("expected log entries after start")
+	}
+	if page.File == "" {
+		t.Error("GUI runtime should also write a log file")
+	}
+
+	warn := c.Logs(LogQuery{Level: "WRN"})
+	if len(warn.Entries) == 0 {
+		t.Fatal("expected warn+ entries")
+	}
+	for _, e := range warn.Entries {
+		if e.Level != "WRN" && e.Level != "ERR" {
+			t.Errorf("level filter leaked %q: %s", e.Level, e.Line)
+		}
+	}
+
+	hit := c.Logs(LogQuery{Search: "测试告警"})
+	if len(hit.Entries) != 1 {
+		t.Errorf("search should find one entry, got %d", len(hit.Entries))
+	}
+	miss := c.Logs(LogQuery{Search: "no-such-text-xyz"})
+	if len(miss.Entries) != 0 {
+		t.Errorf("search should find nothing, got %d", len(miss.Entries))
+	}
+}
+
+func TestLogsSinceSequence(t *testing.T) {
+	c := testController(t)
+	if _, err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	seq := c.Logs(LogQuery{}).Seq
+	c.logger().Info("新的日志行A")
+	page := c.Logs(LogQuery{After: seq})
+	if len(page.Entries) == 0 {
+		t.Fatal("expected entries after the sequence number")
+	}
+	for _, e := range page.Entries {
+		if e.Seq <= seq {
+			t.Errorf("entry seq %d not newer than %d", e.Seq, seq)
+		}
+	}
+}
+
+// TestSetLogLevelDoesNotDeadlock guards against the bug where SetLogLevel held
+// c.mu and then called Logs(), which takes the same lock.
+func TestSetLogLevelDoesNotDeadlock(t *testing.T) {
+	c := testController(t)
+	if _, err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		page, err := c.SetLogLevel("debug")
+		if err != nil {
+			t.Errorf("SetLogLevel: %v", err)
+		}
+		if page.Level != "debug" {
+			t.Errorf("level = %q", page.Level)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("SetLogLevel deadlocked")
+	}
+	if c.Status().LogLevel != "debug" {
+		t.Error("status should report the new level")
+	}
+}
+
+func TestSetLogLevelRejectsUnknown(t *testing.T) {
+	c := testController(t)
+	if _, err := c.SetLogLevel("nope"); err == nil {
+		t.Error("expected an error for an unknown level")
+	}
+}
+
+func TestClearAndExportLogs(t *testing.T) {
+	c := testController(t)
+	if _, err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	c.logger().Info("要导出的一行")
+
+	page, err := c.ClearLogs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Entries) > 2 {
+		t.Errorf("clear should leave (almost) nothing, got %d", len(page.Entries))
+	}
+
+	c.logger().Info("导出内容标记")
+	path, err := c.ExportLogs(filepath.Join(t.TempDir(), "dump.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "导出内容标记") {
+		t.Errorf("exported log missing content: %s", data)
+	}
+}
+
+func TestLogsRespectLimit(t *testing.T) {
+	c := testController(t)
+	if _, err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 40; i++ {
+		c.logger().Info("filler")
+	}
+	page := c.Logs(LogQuery{Limit: 5})
+	if len(page.Entries) != 5 {
+		t.Errorf("limit not applied: got %d entries", len(page.Entries))
+	}
+	// Default limit must not explode.
+	if got := len(c.Logs(LogQuery{}).Entries); got > 500 {
+		t.Errorf("default limit too large: %d", got)
 	}
 }

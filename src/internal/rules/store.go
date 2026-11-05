@@ -38,7 +38,7 @@ type Store struct {
 // NewStore builds a store. path is the cache/working copy or "" for memory only.
 func NewStore(rawURL, path string, log *slog.Logger) *Store {
 	if log == nil {
-		log = logging.Discard()
+		log = logging.Discard().Logger
 	}
 	return &Store{
 		url:     rawURL,

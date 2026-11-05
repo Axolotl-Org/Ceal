@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"cealproxy/src/internal/app"
+	"cealproxy/src/internal/logging"
 	"cealproxy/src/internal/platform"
 )
 
@@ -33,6 +34,8 @@ func main() {
 		err = cmdCA(os.Args[2:])
 	case "rules":
 		err = cmdRules(os.Args[2:])
+	case "log", "logs":
+		err = cmdLog(os.Args[2:])
 	case "check", "doctor":
 		err = cmdCheck(os.Args[2:])
 	case "version", "-v", "--version":
@@ -67,11 +70,15 @@ func cmdRun(args []string) error {
 	fs.BoolVar(&c.cfgFlags.sysProxy, "system-proxy", false, "set the system proxy while running")
 	fs.StringVar(&c.cfgFlags.logLevel, "log-level", "", "debug|info|warn|error")
 	fs.StringVar(&c.cfgFlags.logFile, "log-file", "", "log to file")
+	fs.BoolVar(&c.cfgFlags.noLogFile, "no-log-file", false, "disable the rotating log file")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if err := c.load(); err != nil {
 		return err
+	}
+	if !logging.ValidLevel(c.cfg.LogLevel) {
+		return fmt.Errorf("未知日志级别 %q (可用: debug/info/warn/error)", c.cfg.LogLevel)
 	}
 	rt, err := c.runtime()
 	if err != nil {

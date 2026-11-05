@@ -9,6 +9,8 @@ package gui
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -42,6 +44,12 @@ type Status struct {
 	Stats       STats             `json:"stats"`
 	LastError   string            `json:"last_error,omitempty"`
 	Log         []string          `json:"log"`
+	LogLevel    string            `json:"log_level"`
+	LogFile     string            `json:"log_file"`
+	LogSeq      uint64            `json:"log_seq"`
+	LogTotal    uint64            `json:"log_total"`
+	LogDropped  uint64            `json:"log_dropped"`
+	LogCapacity int               `json:"log_capacity"`
 	Checks      []app.CheckResult `json:"checks,omitempty"`
 }
 
@@ -80,7 +88,9 @@ type Controller struct {
 	rt     *app.Runtime
 	cfg    *config.Config
 	err    string
-	logBuf *ringBuffer
+	ring   *logging.Ring
+	log    *logging.Logger
+	logLvl string
 
 	sysProxyWas platform.ProxySetting
 	sysProxySet bool
@@ -88,8 +98,20 @@ type Controller struct {
 
 // NewController prepares the controller with the initial configuration.
 func NewController(cfg *config.Config) *Controller {
-	c := &Controller{cfg: cfg, logBuf: newRingBuffer(400)}
-	return c
+	return &Controller{
+		cfg:    cfg,
+		ring:   logging.NewRing(2000),
+		logLvl: cfg.LogLevel,
+	}
+}
+
+// logger returns a logger for controller-level messages (before/independent of
+// the runtime). It always feeds the GUI ring buffer.
+func (c *Controller) logger() *logging.Logger {
+	if c.log == nil {
+		c.log = logging.New(logging.Options{Level: c.logLvl, Ring: c.ring})
+	}
+	return c.log
 }
 
 // ------------------------------------------------ runtime lifecycle
@@ -106,10 +128,16 @@ func (c *Controller) startLocked() (Status, error) {
 		return c.statusLocked(), nil
 	}
 	cfg := *c.cfg
-	log := logging.NewWithWriter(c.logBuf, cfg.LogLevel)
-	rt, err := app.New(app.Options{Config: &cfg, Log: log})
+	log := c.logger()
+	log.SetLevel(c.logLvl)
+	rt, err := app.New(app.Options{
+		Config:  &cfg,
+		Log:     log,
+		LogRing: c.ring,
+	})
 	if err != nil {
 		c.err = err.Error()
+		log.Error("启动失败", "err", err)
 		return c.statusLocked(), err
 	}
 	if err := rt.Start(); err != nil {
@@ -118,6 +146,7 @@ func (c *Controller) startLocked() (Status, error) {
 		return c.statusLocked(), err
 	}
 	c.rt = rt
+	c.log = rt.Log // runtime may have extended our logger with a file sink
 	c.err = ""
 	rt.RefreshRulesAsync()
 	return c.statusLocked(), nil
@@ -171,7 +200,15 @@ func (c *Controller) statusLocked() Status {
 		FallbackDNS: cfg.FallbackToDNS,
 		SysProxy:    true,
 		LastError:   c.err,
-		Log:         c.logBuf.Lines(),
+		Log:         c.ring.Lines(),
+		LogLevel:    c.logLvl,
+		LogFile:     c.logger().FilePath(),
+		LogSeq:      c.ring.Seq(),
+	}
+	if total, dropped, capacity := c.ring.Stats(); true {
+		st.LogTotal = total
+		st.LogDropped = dropped
+		st.LogCapacity = capacity
 	}
 	if c.rt != nil {
 		st.Running = true
@@ -400,38 +437,152 @@ func SortRuleViews(v []RuleView) {
 	sort.Slice(v, func(i, j int) bool { return v[i].Index < v[j].Index })
 }
 
-// ---------------------------------------------------------------- log capture
+// ---------------------------------------------------------------- logs
 
-// ringBuffer keeps the last N log lines for the in-app log pane.
-type ringBuffer struct {
-	mu    sync.Mutex
-	max   int
-	lines []string
+// LogQuery selects a slice of the log buffer for the UI.
+type LogQuery struct {
+	// After limits the result to entries newer than this sequence number.
+	After uint64 `json:"after"`
+	// Level is the minimum level tag ("DBG"/"INF"/"WRN"/"ERR"), empty = all.
+	Level string `json:"level"`
+	// Search is a case-insensitive substring filter.
+	Search string `json:"search"`
+	// Limit caps the number of returned entries (newest are kept).
+	Limit int `json:"limit"`
 }
 
-func newRingBuffer(max int) *ringBuffer { return &ringBuffer{max: max} }
+// LogPage is the response for a log query.
+type LogPage struct {
+	Entries []logging.Entry `json:"entries"`
+	Seq     uint64          `json:"seq"`
+	Total   uint64          `json:"total"`
+	Dropped uint64          `json:"dropped"`
+	Level   string          `json:"level"`
+	File    string          `json:"file"`
+}
 
-func (r *ringBuffer) Write(p []byte) (int, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, line := range strings.Split(strings.TrimRight(string(p), "\n"), "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
+// levelRank orders the tags so "WRN" includes warnings and errors.
+func levelRank(tag string) int {
+	switch tag {
+	case "DBG":
+		return 0
+	case "INF":
+		return 1
+	case "WRN":
+		return 2
+	case "ERR":
+		return 3
+	}
+	return 0
+}
+
+// Logs returns the filtered log slice.
+func (c *Controller) Logs(q LogQuery) LogPage {
+	c.mu.Lock()
+	level := c.logLvl
+	file := c.logger().FilePath()
+	c.mu.Unlock()
+
+	entries := c.ring.Since(q.After)
+	if q.Level != "" {
+		min := levelRank(strings.ToUpper(strings.TrimSpace(q.Level)))
+		filtered := make([]logging.Entry, 0, len(entries))
+		for _, e := range entries {
+			if levelRank(e.Level) >= min {
+				filtered = append(filtered, e)
+			}
 		}
-		r.lines = append(r.lines, line)
+		entries = filtered
 	}
-	if len(r.lines) > r.max {
-		r.lines = r.lines[len(r.lines)-r.max:]
+	if s := strings.ToLower(strings.TrimSpace(q.Search)); s != "" {
+		filtered := make([]logging.Entry, 0, len(entries))
+		for _, e := range entries {
+			if strings.Contains(strings.ToLower(e.Line), s) {
+				filtered = append(filtered, e)
+			}
+		}
+		entries = filtered
 	}
-	return len(p), nil
+	limit := q.Limit
+	if limit <= 0 || limit > 2000 {
+		limit = 500
+	}
+	if len(entries) > limit {
+		entries = entries[len(entries)-limit:]
+	}
+	total, dropped, _ := c.ring.Stats()
+	return LogPage{
+		Entries: entries,
+		Seq:     c.ring.Seq(),
+		Total:   total,
+		Dropped: dropped,
+		Level:   level,
+		File:    file,
+	}
 }
 
-func (r *ringBuffer) Lines() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := make([]string, len(r.lines))
-	copy(out, r.lines)
-	return out
+// SetLogLevel switches verbosity at runtime.
+// It must not call Logs() while holding c.mu: Logs() takes the same lock.
+func (c *Controller) SetLogLevel(level string) (LogPage, error) {
+	c.mu.Lock()
+	if !logging.ValidLevel(level) {
+		c.mu.Unlock()
+		return c.Logs(LogQuery{}), fmt.Errorf("未知日志级别 %q", level)
+	}
+	c.logLvl = level
+	c.cfg.LogLevel = level
+	log := c.logger()
+	log.SetLevel(level)
+	if c.rt != nil {
+		c.rt.SetLogLevel(level)
+	}
+	c.mu.Unlock()
+
+	log.Info("日志级别已切换", "level", log.LevelName())
+	return c.Logs(LogQuery{}), nil
 }
 
-// slogFanout is reserved for mirroring logs to a file; kept minimal.
+// ClearLogs empties the in-memory buffer (the file is left untouched).
+func (c *Controller) ClearLogs() (LogPage, error) {
+	c.ring.Clear()
+	c.logger().Info("日志缓冲已清空（文件保留）", "file", c.logger().FilePath())
+	return c.Logs(LogQuery{}), nil
+}
+
+// ExportLogs writes the current buffer to a file and returns its path.
+func (c *Controller) ExportLogs(path string) (string, error) {
+	if path == "" {
+		path = filepath.Join(c.exportDir(), "cealproxy-log-"+time.Now().Format("20060102-150405")+".log")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
+	}
+	var sb strings.Builder
+	for _, line := range c.ring.Lines() {
+		sb.WriteString(line)
+		sb.WriteByte('\n')
+	}
+	if err := os.WriteFile(path, []byte(sb.String()), 0o644); err != nil {
+		return "", err
+	}
+	c.logger().Info("日志已导出", "path", path)
+	return path, nil
+}
+
+// LogFile returns the rotating log file path ("" if disabled).
+func (c *Controller) LogFile() string { return c.logger().FilePath() }
+
+// exportDir prefers the data dir, falling back to the temp directory.
+func (c *Controller) exportDir() string {
+	c.mu.Lock()
+	rt := c.rt
+	c.mu.Unlock()
+	if rt != nil {
+		return rt.DataDir
+	}
+	dir, err := config.ResolveDataDir(c.cfg.DataDir)
+	if err != nil {
+		return os.TempDir()
+	}
+	return dir
+}

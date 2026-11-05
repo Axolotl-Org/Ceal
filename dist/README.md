@@ -66,7 +66,8 @@
 | `cealproxy rules update` | 立即拉取最新规则 |
 | `cealproxy rules list [关键词]` | 查看规则（可过滤） |
 | `cealproxy rules test <域名>` | 查看某域名在 browser/global 两种模式下命中的规则、SNI、目标 IP |
-| `cealproxy check` | 自检：数据目录、证书链、规则条数、匹配样例、上游连通性 |
+| `cealproxy log [-f]` | 查看/实时跟踪日志，支持级别、关键字、时间过滤与导出（见「日志与排障」） |
+| `cealproxy check` | 自检：数据目录、日志文件、证书链、规则条数、匹配样例、上游连通性 |
 | `cealproxy version` | 版本信息 |
 
 ### `run` 常用选项
@@ -84,7 +85,72 @@
 | `--system-proxy` | 关 | 启动时把 Windows 系统代理指向自己，退出时还原原设置 |
 | `--verify-upstream` | 关 | 校验上游证书链。开启后凡是替换过 SNI 的站点几乎都会失败，仅供调试 |
 | `--log-level` | `info` | `debug` / `info` / `warn` / `error` |
-| `--log-file` | 无 | 日志写入文件而不是标准输出 |
+| `--log-file` | `<数据目录>\cealproxy.log` | 日志文件路径（自动轮转） |
+| `--no-log-file` | 关 | 不写日志文件，只输出到终端 |
+
+---
+
+## 日志与排障
+
+日志是这个项目的主要调试手段：**默认就写文件**，出问题时不用重跑复现。
+
+### 日志去哪了
+
+| 位置 | 内容 |
+| --- | --- |
+| `<数据目录>\cealproxy.log` | 完整日志，自动轮转：单文件 8 MiB，保留 `.1`~`.3` |
+| 终端 | CLI 前台运行时同步输出 |
+| GUI「日志」页 | 内存环形缓冲（2000 条），可筛选、暂停、导出 |
+
+CLI 和 GUI 写的是同一个文件，用 GUI 跑、用 CLI 查也没问题。
+
+### 一行看懂一次请求
+
+每个请求/连接都有递增的 `id`，相关日志都带它，`grep "id=1 "` 就能拉出完整链路：
+
+```
+level=info  msg="CONNECT 建立隧道"   id=1 host=www.google.com mode=mitm client=127.0.0.1:55386 mitm=true
+level=debug msg=已签发叶证书          id=1 host=www.google.com cn=www.google.com not_after=2027-12-07 dns=[www.google.com]
+level=debug msg="客户端 TLS 握手完成" id=1 version=TLS1.3 cipher=TLS_AES_128_GCM_SHA256 alpn=http/1.1 sni=www.google.com
+level=debug msg=转发请求              id=1 method=GET url=https://www.google.com:443/ proto=HTTP/1.1
+level=debug msg=规则决定上游参数      host=www.google.com target=google.spacetime.cc.cd sni=g.cn empty_sni_policy=keep
+level=debug msg=解析规则目标          target=google.spacetime.cc.cd ips=66.102.1.117,66.102.1.200
+level=debug msg=尝试连接上游          host=www.google.com try=1 of=12 addr=66.102.1.117:443 sni=g.cn tls=true
+level=debug msg="上游 TLS 握手完成"   host=www.google.com addr=66.102.1.117:443 sni=g.cn version=TLS1.3 peer_cn=*.google.cn
+level=info  msg=已替换上游 SNI        host=www.google.com sni=g.cn addr=66.102.1.117:443
+level=info  msg=请求完成              id=1 method=GET path=/ status=200 bytes=86603 elapsed=554ms upstream=66.102.1.17:443 rule=#*google*
+```
+
+最有价值的是最后那行 **`请求完成`**：状态码、响应字节数、耗时、真实上游 IP、命中的规则，一条齐全。
+
+`debug` 级别还会记录：叶证书序列号与有效期、TLS 版本/套件/ALPN、规则命中的原始条目、DNS 解析结果、每个候选地址的尝试顺序与失败原因、`net/http` 内部的协议错误，以及连接 goroutine 里的 panic（带调用栈，不会带崩进程）。
+
+### `cealproxy log` 命令
+
+```powershell
+cealproxy log                        # 最近 80 行
+cealproxy log -f                     # 实时跟踪（相当于 tail -f）
+cealproxy log --level debug -f       # 只看 debug 及以上
+cealproxy log --grep x.com -n 50     # 只看包含 x.com 的行
+cealproxy log --since 10m            # 只看最近 10 分钟
+cealproxy log --json                 # JSON 行，便于脚本解析
+cealproxy log --export report.txt    # 导出带时间头的报告
+cealproxy log --clear                # 清空日志文件
+```
+
+`-f` 会处理轮转：文件被重命名或截断后自动重新打开，不会停在旧文件上。
+
+### 典型排障流程
+
+1. **站点打不开**：`cealproxy log --grep <域名> -n 100`
+   - 没有 `CONNECT 建立隧道` → 浏览器/系统代理没指向本机
+   - 有 `签发证书失败` → 根证书私钥损坏，删掉数据目录重建
+   - 有 `客户端 TLS 握手失败` → 根证书没装进信任库（`ca info` 看「已安装」）
+   - 有 `TCP 连接失败` + `规则目标不可达，已回退到真实 DNS` → 规则里的 IP 失效，属正常降级
+   - `请求完成 status=502` → 上游拒绝，属站点/网络问题
+2. **SNI 是否真的被替换**：搜 `已替换上游 SNI`，会打印实际的 `host` 与 `sni`；`debug` 下还能看到上游证书的 `peer_cn` 佐证。
+3. **某站点特别慢**：`--grep "请求完成"` 看 `elapsed`，再对照同 `id` 的 `尝试连接上游` / `上游 TLS 握手完成` 的 `elapsed`，能区分是 DNS、TCP、握手还是下游慢。
+4. **崩溃/异常**：直接看日志文件末尾，panic 会带完整栈。
 
 ---
 
@@ -94,8 +160,10 @@
 
 - **概览**：代理地址、根证书状态（一键安装/导出）、规则数量与更新时间、系统代理开关、实时计数器、运行日志。
 - **规则**：155 条规则表格，支持关键字即时过滤。
+- **日志**：切级别（立即生效，不用重启）、按级别筛选、关键字搜索、暂停滚动、清空缓冲、导出到文件；顶部显示缓冲条数、丢弃条数、当前级别与日志文件路径。
 - **诊断**：域名匹配测试（查看会命中哪条规则、替换成什么 SNI/IP）+ 实际连通性探测 + 一键自检。
 - **设置**：监听地址、规则模式、空 SNI 策略、DNS 回退开关；保存后自动重启代理生效。
+
 
 界面本身是一张内嵌 HTML，通过两种传输方式驱动 Go 内核：
 
@@ -176,15 +244,16 @@ Cealing-Host 的 `#` / `$` 前缀区分「仅浏览器伪造」和「仅全局�
 src/
 ├─ cmd/
 │  ├─ cealproxy/                命令行入口
-│  │  ├─ main.go                子命令分发（run/ca/rules/check/version）
+│  │  ├─ main.go                子命令分发（run/ca/rules/log/check/version）
+│  │  ├─ cmdlog.go              `log` 子命令：tail / follow / 级别与关键字过滤 / 导出
 │  │  └─ ctl.go                 配置加载 + 命令行覆盖 + 运行时工厂
 │  └─ cealproxy-gui/            图形界面入口（窗口化构建，失败自动降级）
 │
 └─ internal/
    ├─ app/                      编排层：把 config/cert/rules/proxy 组装成 Runtime
-   │  └─ app.go                 Runtime: Start/Close/Diagnose/ProbeUpstream/系统代理
+   │  └─ app.go                 Runtime: Start/Close/Diagnose/ProbeUpstream/系统代理/级别切换
    ├─ config/                   配置结构、默认值、命令行无关的目录解析
-   ├─ logging/                  slog 构建（stdout / 文件 / 内存环形缓冲）
+   ├─ logging/                  slog 构建：运行时级别切换、轮转文件、fanout、内存环形缓冲
    ├─ rules/
    │  ├─ rules.go               Rule/RuleSet、通配与排除匹配、JSON 解析（含注释/尾逗号/Base64 容错）
    │  ├─ store.go               规则源下载、镜像、原子落盘、自动更新、内嵌规则
@@ -194,6 +263,8 @@ src/
    ├─ proxy/
    │  ├─ server.go              CONNECT 处理、TLS 剥离、请求转发、统计计数器
    │  ├─ dial.go                上游候选地址、SNI 替换、DNS 回退、盲转发
+   │  ├─ trace.go               连接/请求 trace：id 贯穿、结构化字段、panic 兜底
+   │  ├─ logutil.go             TLS 版本名、URL 截断、net/http 内部日志接入 slog
    │  └─ conn.go                CONNECT 目标解析、WebSocket 桥接、单连接 listener
    ├─ platform/                 平台隔离：信任库、系统代理、单实例锁
    │  ├─ platform_windows.go    CryptoAPI → certutil → PowerShell 三级降级 + 注册表
@@ -250,7 +321,9 @@ dist\
 | `cert` | 根证书生成与复用、损坏自动重建、叶证书链校验、397 天限制、IP SAN、缓存、TLS 握手、导出 |
 | `config` | 默认值、非法值收敛、`mitm_ports` 语义、文件合并、坏 JSON 报错、数据目录可写 |
 | `proxy` | SNI 替换（探针服务器读取 ClientHello 实测）、`null` 移除 SNI、空 SNI 策略、DNS 回退开关、盲转发、WebSocket 升级、请求分流 |
-| `gui` | 控制器生命周期、启动幂等、规则筛选、配置热重启、HTTP API 端点、日志环形缓冲 |
+| `logging` | 级别解析、环形缓冲淘汰与序号、运行时切级别、轮转文件、文本格式、属性引号、`WithFile` 幂等、nil 安全 |
+| `cmd/cealproxy` | 日志级别/关键字/时间过滤、`--since` 时间解析、tail 保留末 N 行、缺失文件容错、JSON 输出、导出 |
+| `gui` | 控制器生命周期、启动幂等、规则筛选、配置热重启、HTTP API 端点、日志筛选/增量/清空/导出、级别切换不死锁 |
 
 ---
 

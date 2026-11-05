@@ -64,9 +64,10 @@ func removeHopByHop(h http.Header) {
 }
 
 // relayUpgrade bridges a 101 Switching Protocols response both ways.
-func (s *Server) relayUpgrade(w http.ResponseWriter, resp *http.Response) {
+func (s *Server) relayUpgrade(w http.ResponseWriter, resp *http.Response, tr *trace) {
 	hj, ok := w.(http.Hijacker)
 	if !ok {
+		tr.logger().Error("协议升级失败: 不支持 hijack")
 		http.Error(w, "hijack unsupported", http.StatusInternalServerError)
 		return
 	}
@@ -79,12 +80,14 @@ func (s *Server) relayUpgrade(w http.ResponseWriter, resp *http.Response) {
 	w.WriteHeader(http.StatusSwitchingProtocols)
 	clientConn, brw, err := hj.Hijack()
 	if err != nil {
+		tr.logger().Warn("协议升级 hijack 失败", "err", err)
 		return
 	}
 	defer clientConn.Close()
 
 	back, ok := resp.Body.(io.ReadWriteCloser)
 	if !ok {
+		tr.logger().Warn("协议升级失败: 上游不可双向读写")
 		return
 	}
 	defer back.Close()
@@ -92,11 +95,13 @@ func (s *Server) relayUpgrade(w http.ResponseWriter, resp *http.Response) {
 	_ = clientConn.SetDeadline(time.Time{})
 	errc := make(chan error, 2)
 	go func() {
-		_, e := io.Copy(back, brw)
+		n, e := io.Copy(back, brw)
+		tr.logger().Debug("协议升级: 客户端→上游结束", "bytes", n, "err", e)
 		errc <- e
 	}()
 	go func() {
-		_, e := io.Copy(clientConn, back)
+		n, e := io.Copy(clientConn, back)
+		tr.logger().Debug("协议升级: 上游→客户端结束", "bytes", n, "err", e)
 		errc <- e
 	}()
 	<-errc

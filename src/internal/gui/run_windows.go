@@ -74,6 +74,21 @@ func Run(cfg *config.Config) error {
 	bindJSON(w, "fn_match", func(host string) string {
 		return mustJSON(ctl.Match(host))
 	})
+	bindJSON(w, "fn_logs", func(after uint64, level, search string, limit int) string {
+		return mustJSON(ctl.Logs(LogQuery{After: after, Level: level, Search: search, Limit: limit}))
+	})
+	bindJSON(w, "fn_set_log_level", func(level string) string {
+		page, err := ctl.SetLogLevel(level)
+		return resultJSON(page, err)
+	})
+	bindJSON(w, "fn_clear_logs", func() string {
+		page, err := ctl.ClearLogs()
+		return resultJSON(page, err)
+	})
+	bindJSON(w, "fn_export_logs", func() string {
+		path, err := ctl.ExportLogs("")
+		return resultJSON(map[string]string{"path": path}, err)
+	})
 	bindJSON(w, "fn_check", func() string { return mustJSON(ctl.Check()) })
 	bindJSON(w, "fn_probe", func(host string) string {
 		return mustJSON(map[string]string{"result": ctl.Probe(host)})
