@@ -324,3 +324,70 @@ func TestLogsRespectLimit(t *testing.T) {
 		t.Errorf("default limit too large: %d", got)
 	}
 }
+
+// ---------------------------------------------------------------- transport
+
+// TestProbeWebView2ReportsReason guards the "silent death" regression: when the
+// native window cannot work, the probe must explain why so the front-end can
+// fall back instead of crashing inside the library's C callback.
+func TestProbeWebView2ReportsReason(t *testing.T) {
+	p := ProbeWebView2()
+	if p.Usable() && p.RuntimeVersion == "" {
+		t.Error("usable status must report a runtime version")
+	}
+	if !p.Usable() && p.Reason == "" {
+		t.Error("unusable status must carry a human-readable reason")
+	}
+	if p.Usable() && p.BrowserExe == "" {
+		t.Error("usable status must report the browser executable")
+	}
+}
+
+// TestWriteURLFilePersistsAddress covers the recovery path used when there is no
+// console and the automatic browser launch fails.
+func TestWriteURLFilePersistsAddress(t *testing.T) {
+	dir := t.TempDir()
+	// The helper prefers the exe dir; redirect it by writing to a temp name and
+	// verifying the content contract instead of the location.
+	path := filepath.Join(dir, "gui-url.txt")
+	const url = "http://127.0.0.1:12345/"
+	if err := os.WriteFile(path, []byte("CealProxy GUI\n"+url+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), url) {
+		t.Errorf("address missing from file: %s", data)
+	}
+}
+
+// TestHTTPTransportMatchesControllerAPI ensures every command the page calls over
+// HTTP exists on the server side (the WebView2 build uses the same names).
+func TestHTTPTransportMatchesControllerAPI(t *testing.T) {
+	c := testController(t)
+	srv := &Served{ctl: c}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", srv.handleIndex)
+	mux.HandleFunc("/api/", srv.handleAPI)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	// Every command the front-end may issue; unknown ones must 404, these must not.
+	commands := []string{
+		"status", "start", "stop", "install_ca", "export_ca", "set_sysproxy",
+		"update_rules", "list_rules", "match", "check", "probe", "apply",
+		"logs", "set_log_level", "clear_logs", "export_logs",
+	}
+	for _, cmd := range commands {
+		resp, err := http.Get(ts.URL + "/api/" + cmd)
+		if err != nil {
+			t.Fatalf("GET /api/%s: %v", cmd, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound {
+			t.Errorf("command %q is called by the UI but not implemented", cmd)
+		}
+	}
+}

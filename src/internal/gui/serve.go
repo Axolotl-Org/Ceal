@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os/exec"
-	"runtime"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -157,14 +157,20 @@ func errText(err error) string {
 	return err.Error()
 }
 
-// OpenBrowser launches the default browser at url.
-func OpenBrowser(url string) error {
-	switch runtime.GOOS {
-	case "windows":
-		return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
-	case "darwin":
-		return exec.Command("open", url).Start()
-	default:
-		return exec.Command("xdg-open", url).Start()
+// WriteURLFile writes the UI address next to the executable (falling back to the
+// temp dir) so it can be recovered when the process owns no console.
+// Returns the path used, or "" when no location was writable.
+func WriteURLFile(url string) string {
+	body := "CealProxy GUI\n" + url + "\n"
+	var candidates []string
+	if exe, err := os.Executable(); err == nil {
+		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "gui-url.txt"))
 	}
+	candidates = append(candidates, filepath.Join(os.TempDir(), "cealproxy-gui-url.txt"))
+	for _, p := range candidates {
+		if err := os.WriteFile(p, []byte(body), 0o644); err == nil {
+			return p
+		}
+	}
+	return ""
 }

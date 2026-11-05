@@ -19,8 +19,18 @@ var indexHTML string
 
 // Run opens the native window and blocks until it is closed.
 // It must be called from the main goroutine.
-func Run(cfg *config.Config) error {
+//
+// go-webview2 panics inside a C callback when embedding fails (nil controller
+// dereference), which would otherwise kill the process with no message. The
+// recover converts that into an error so the caller can fall back to the browser.
+func Run(cfg *config.Config) (err error) {
 	runtime.LockOSThread() // the WebView2 message loop must stay on one thread
+
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("WebView2 窗口创建失败: %v", r)
+		}
+	}()
 
 	w := webview2.NewWithOptions(webview2.WebViewOptions{
 		Debug:     false,

@@ -342,17 +342,22 @@ async function httpGet(cmd, params) {
 }
 
 // call() abstracts both transports and always returns a plain object.
+//
+// WebView2 bindings created by go-webview2 are ASYNC: the injected JS returns a
+// Promise that resolves with the Go return value. Treating that as a JSON string
+// (the earlier bug) throws on the first call and the UI dies immediately, so both
+// transports are awaited here and normalised to an object.
 async function call(name, ...args) {
   const key = name.replace(/^fn_/, '');
   try {
     if (useHTTP) {
       if (!api[key]) return { ok: false, error: '未知命令: ' + key };
-      const r = await api[key](...args);
-      return r;
+      return await api[key](...args);
     }
     const fn = window[name];
     if (typeof fn !== 'function') return { ok: false, error: 'bridge 未就绪: ' + name };
-    const raw = fn(...args);
+    const raw = await fn(...args);          // Promise from the RPC layer
+    if (raw === undefined || raw === null) return {};
     return typeof raw === 'string' ? JSON.parse(raw) : raw;
   } catch (e) {
     return { ok: false, error: String(e && e.message ? e.message : e) };
