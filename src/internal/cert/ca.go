@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha1"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -25,24 +26,32 @@ import (
 	"time"
 )
 
-// File names inside the data directory.
+// File layout inside the data directory. The CA lives in a single PEM file
+// (certificate block first, private key block second) so users can copy or
+// double-click exactly one file, while the private key never ends up in a
+// separate artifact that could be shipped or exported by accident.
 const (
-	CertFile = "cealproxy-ca.crt"
-	KeyFile  = "cealproxy-ca.key"
+	CAFile         = "cealproxy-ca.pem"
+	legacyCertFile = "cealproxy-ca.crt" // pre-merge layout, migrated on load
+	legacyKeyFile  = "cealproxy-ca.key"
+	certOnlyFile   = "cealproxy-ca.crt" // key-less export for distribution
 )
 
 // CA owns the root certificate plus a cache of per-host leaf certificates.
 type CA struct {
-	Dir      string
-	Cert     *x509.Certificate
-	CertPEM  []byte
-	KeyPEM   []byte
-	Key      crypto.Signer // root key, signs forged leaves
-	LeafKey  crypto.Signer // key shared by all forged leaves
+	Dir string
+
+	Cert    *x509.Certificate
+	CertPEM []byte // certificate-only PEM (import / distribute this)
+	KeyPEM  []byte
+	Key     crypto.Signer // root key, signs forged leaves
+	LeafKey crypto.Signer // key shared by all forged leaves
 	LeafType string
 
+	// PEMPath is the single .pem file (cert + key); CertPath points at the
+	// key-less export that users may safely copy to other machines.
+	PEMPath string
 	CertPath string
-	KeyPath  string
 
 	mu    sync.Mutex
 	cache map[string]cachedCert
@@ -53,44 +62,105 @@ type cachedCert struct {
 	expires time.Time
 }
 
-// LoadOrCreate loads <dir>/cealproxy-ca.{crt,key}, creating a fresh root when
-// missing or unreadable. logf receives human-readable progress lines.
+// LoadOrCreate loads <dir>/cealproxy-ca.pem, creating a fresh root when the
+// file is missing or unreadable. A CA directory from an older build (separate
+// .crt/.key pair) is migrated in place, and the previous file is kept as
+// <name>.bak-<timestamp> so existing leaf certificates stay recoverable.
+// logf receives human-readable progress lines.
 func LoadOrCreate(dir, leafType string, logf func(string, ...any)) (*CA, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
 	ca := &CA{
 		Dir:      dir,
-		CertPath: filepath.Join(dir, CertFile),
-		KeyPath:  filepath.Join(dir, KeyFile),
+		PEMPath:  filepath.Join(dir, CAFile),
+		CertPath: filepath.Join(dir, certOnlyFile),
 		cache:    map[string]cachedCert{},
 		LeafType: leafType,
 	}
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	certPEM, errC := os.ReadFile(ca.CertPath)
-	keyPEM, errK := os.ReadFile(ca.KeyPath)
-	if errC == nil && errK == nil {
-		if err := ca.parse(certPEM, keyPEM); err == nil {
+
+	if raw, err := os.ReadFile(ca.PEMPath); err == nil {
+		if err := ca.parse(raw); err == nil {
 			return ca, nil
 		} else {
 			logf("现有根证书不可用(%v)，将重新生成", err)
 		}
+	} else if pemPath, perr := migrateLegacyPair(dir, ca.PEMPath); perr == nil {
+		// Old build left a separate .crt/.key pair: merge them into the single
+		// PEM layout, keeping the old files untouched as backup.
+		if raw, err := os.ReadFile(pemPath); err == nil {
+			if err := ca.parse(raw); err == nil {
+				logf("已从旧版证书对迁移到 %s", CAFile)
+				return ca, nil
+			} else {
+				logf("旧版根证书不可用(%v)，将重新生成", err)
+			}
+		}
 	}
+
 	if err := ca.generate(); err != nil {
 		return nil, err
 	}
-	logf("已生成新的根证书: %s", ca.CertPath)
+	logf("已生成新的根证书: %s", ca.PEMPath)
 	return ca, nil
 }
 
-func (ca *CA) parse(certPEM, keyPEM []byte) error {
+// migrateLegacyPair merges <dir>/cealproxy-ca.crt + .key into the single-file
+// layout and returns the new path. The legacy pair is renamed to
+// .bak-<timestamp> (not deleted: old leaves may still be in browser caches).
+func migrateLegacyPair(dir, pemPath string) (string, error) {
+	certPEM, err := os.ReadFile(filepath.Join(dir, legacyCertFile))
+	if err != nil {
+		return "", err
+	}
+	keyPEM, err := os.ReadFile(filepath.Join(dir, legacyKeyFile))
+	if err != nil {
+		return "", err
+	}
 	blk, _ := pem.Decode(certPEM)
 	if blk == nil || blk.Type != "CERTIFICATE" {
-		return errors.New("CA 证书 PEM 无效")
+		return "", errors.New("旧版证书 PEM 无效")
 	}
-	cert, err := x509.ParseCertificate(blk.Bytes)
+	merged := append(append([]byte{}, certPEM...), keyPEM...)
+	if err := os.WriteFile(pemPath, merged, 0o600); err != nil {
+		return "", err
+	}
+	stamp := time.Now().Format("20060102-150405")
+	_ = os.Rename(filepath.Join(dir, legacyCertFile), filepath.Join(dir, legacyCertFile+".bak-"+stamp))
+	_ = os.Rename(filepath.Join(dir, legacyKeyFile), filepath.Join(dir, legacyKeyFile+".bak-"+stamp))
+	return pemPath, nil
+}
+
+// parse decodes the single PEM file (loop, not "first block only": the private
+// key block sits after the certificate block). Both SEC1 "EC PRIVATE KEY" and
+// PKCS#8 "PRIVATE KEY" are accepted; the key must belong to the certificate.
+func (ca *CA) parse(raw []byte) error {
+	var certPEM, keyPEM []byte
+	rest := raw
+	for {
+		var blk *pem.Block
+		blk, rest = pem.Decode(rest)
+		if blk == nil {
+			break
+		}
+		switch blk.Type {
+		case "CERTIFICATE":
+			certPEM = pem.EncodeToMemory(blk)
+		case "EC PRIVATE KEY", "PRIVATE KEY", "RSA PRIVATE KEY":
+			keyPEM = pem.EncodeToMemory(blk)
+		}
+	}
+	if certPEM == nil {
+		return errors.New("CA 证书 PEM 缺失")
+	}
+	if keyPEM == nil {
+		return errors.New("CA 私钥 PEM 缺失")
+	}
+	cblk, _ := pem.Decode(certPEM)
+	cert, err := x509.ParseCertificate(cblk.Bytes)
 	if err != nil {
 		return err
 	}
@@ -98,9 +168,6 @@ func (ca *CA) parse(certPEM, keyPEM []byte) error {
 		return errors.New("该证书不是 CA")
 	}
 	kb, _ := pem.Decode(keyPEM)
-	if kb == nil {
-		return errors.New("CA 私钥 PEM 无效")
-	}
 	var key crypto.Signer
 	switch kb.Type {
 	case "PRIVATE KEY":
@@ -145,8 +212,16 @@ func (ca *CA) parse(certPEM, keyPEM []byte) error {
 	return ca.initLeafKey()
 }
 
-// generate creates a brand new root certificate (ECDSA P-256, 10 years).
+// generate creates a brand new root certificate (ECDSA P-256, 10 years). If a
+// previous CA file exists it is renamed to .bak-<timestamp> first, never
+// deleted outright.
 func (ca *CA) generate() error {
+	if _, err := os.Stat(ca.PEMPath); err == nil {
+		backup := ca.PEMPath + ".bak-" + time.Now().Format("20060102-150405")
+		if err := os.Rename(ca.PEMPath, backup); err != nil {
+			return fmt.Errorf("备份旧根证书失败: %w", err)
+		}
+	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return err
@@ -167,11 +242,11 @@ func (ca *CA) generate() error {
 			Organization:       []string{"CealProxy"},
 			OrganizationalUnit: []string{"Local TLS Interception"},
 		},
-		NotBefore:             now.Add(-24 * time.Hour),
+		NotBefore:             now.Add(-time.Hour), // clock-skew headroom
 		NotAfter:              now.AddDate(10, 0, 0),
 		IsCA:                  true,
 		BasicConstraintsValid: true,
-		MaxPathLenZero:        true,
+		MaxPathLenZero:        true, // leaves only, no intermediate CAs
 		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign |
 			x509.KeyUsageDigitalSignature,
 		SubjectKeyId: skid,
@@ -192,13 +267,18 @@ func (ca *CA) generate() error {
 	ca.CertPEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	ca.KeyPEM = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
 	ca.Key = key
-	if err := writeFileAtomic(ca.CertPath, ca.CertPEM); err != nil {
-		return err
-	}
-	if err := os.WriteFile(ca.KeyPath, ca.KeyPEM, 0o600); err != nil {
+	if err := ca.writePEM(); err != nil {
 		return err
 	}
 	return ca.initLeafKey()
+}
+
+// writePEM persists the single PEM file (certificate block first, private key
+// block second) atomically, with 0600 so other local users cannot read the key.
+func (ca *CA) writePEM() error {
+	buf := bytes.NewBuffer(ca.CertPEM)
+	buf.Write(ca.KeyPEM)
+	return writeFileAtomic(ca.PEMPath, buf.Bytes())
 }
 
 func (ca *CA) initLeafKey() error {
@@ -280,7 +360,7 @@ func (ca *CA) issue(host string) (*tls.Certificate, time.Time, error) {
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	notBefore := time.Now().Add(-1 * time.Hour)
+	notBefore := time.Now().Add(-time.Hour)
 	notAfter := notBefore.Add(397 * 24 * time.Hour) // browser-accepted maximum
 	cn := host
 	if len(cn) > 64 {
@@ -296,6 +376,7 @@ func (ca *CA) issue(host string) (*tls.Certificate, time.Time, error) {
 		BasicConstraintsValid: true,
 		AuthorityKeyId:        ca.Cert.SubjectKeyId,
 	}
+	// SAN must match the host type (IP vs DNS) or Chrome rejects the leaf.
 	if ip := net.ParseIP(host); ip != nil {
 		tmpl.IPAddresses = []net.IP{ip}
 	} else {
@@ -309,6 +390,7 @@ func (ca *CA) issue(host string) (*tls.Certificate, time.Time, error) {
 	if err != nil {
 		return nil, time.Time{}, err
 	}
+	// The chain must carry the CA certificate itself.
 	return &tls.Certificate{
 		Certificate: [][]byte{der, ca.Cert.Raw},
 		PrivateKey:  ca.LeafKey,
@@ -347,12 +429,13 @@ func (ca *CA) SelfTest() error {
 	return err
 }
 
-// Export writes a PEM bundle and a DER .cer for other devices.
+// Export writes the certificate-only PEM and a DER .cer for other devices.
+// The private key is never part of these files, so both are safe to copy.
 func (ca *CA) Export(dir string) (pemPath, derPath string, err error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", "", err
 	}
-	pemPath = filepath.Join(dir, "cealproxy-ca.crt")
+	pemPath = filepath.Join(dir, certOnlyFile)
 	derPath = filepath.Join(dir, "cealproxy-ca.cer")
 	if err := os.WriteFile(pemPath, ca.CertPEM, 0o644); err != nil {
 		return "", "", err
@@ -363,9 +446,21 @@ func (ca *CA) Export(dir string) (pemPath, derPath string, err error) {
 	return pemPath, derPath, nil
 }
 
-// Fingerprint renders the SHA-1 fingerprint used by Windows certificate UIs.
+// Fingerprint256 renders the SHA-256 fingerprint users should verify when
+// importing the root elsewhere.
+func (ca *CA) Fingerprint256() string {
+	sum := sha256.Sum256(ca.Cert.Raw)
+	return formatFingerprint(sum[:])
+}
+
+// Fingerprint renders the SHA-1 fingerprint, matching what certutil /
+// certmgr.msc show for the same certificate.
 func (ca *CA) Fingerprint() string {
 	sum := sha1.Sum(ca.Cert.Raw)
+	return formatFingerprint(sum[:])
+}
+
+func formatFingerprint(sum []byte) string {
 	var b strings.Builder
 	for i, v := range sum {
 		if i > 0 {

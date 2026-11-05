@@ -62,7 +62,7 @@
 | `cealproxy ca install` | 生成（若不存在）并安装根证书到当前用户信任库 |
 | `cealproxy ca uninstall` | 从信任库移除根证书 |
 | `cealproxy ca export [目录]` | 导出 `.crt`（PEM）/`.cer`（DER），可给手机/其它电脑安装 |
-| `cealproxy ca info` | 查看根证书路径、有效期、SHA-1 指纹、是否已安装 |
+| `cealproxy ca info` | 查看根证书路径、有效期、SHA-256/SHA-1 指纹、是否已安装 |
 | `cealproxy rules update` | 立即拉取最新规则 |
 | `cealproxy rules list [关键词]` | 查看规则（可过滤） |
 | `cealproxy rules test <域名>` | 查看某域名在 browser/global 两种模式下命中的规则、SNI、目标 IP |
@@ -232,9 +232,11 @@ Cealing-Host 的 `#` / `$` 前缀区分「仅浏览器伪造」和「仅全局�
 
 ### 根证书
 
-- 首次运行自动生成：`cealproxy-data\cealproxy-ca.crt` / `.key`（ECDSA P-256，10 年，CN=`CealProxy Local Root CA`）。
-- 私钥只保存在本机数据目录，**不要外传**；泄露等同于该根证书对所有站点失守。
-- `ca export` 可直接把 `.cer` 拷到手机安装（Android/iOS 需在系统设置里再手动信任一次）。
+- 首次运行自动生成：`cealproxy-data\cealproxy-ca.pem`（ECDSA P-256，10 年，CN=`CealProxy Local Root CA`）。
+- CA 采用**单文件布局**：证书块在前、私钥块在后，权限 0600。旧版本的 `cealproxy-ca.crt`/`cealproxy-ca.key` 证书对会在下次启动时自动合并为 `.pem`，旧文件保留为 `*.bak-<时间戳>` 备份。
+- 导出/分发只用 `ca export` 产生的**无私钥**证书文件（`cealproxy-ca.crt` / `.cer`）；`.pem` 含私钥，**不要外传**，泄露等同于该根证书对所有站点失守。
+- 信任安装只写「当前用户」的 Root 存储（CryptoAPI 直写，失败再退 certutil / PowerShell），全程无需管理员；重复安装幂等（`CERT_STORE_ADD_REPLACE_EXISTING`）。
+- `ca export` 可直接把 `.cer` 拷到手机安装（Android/iOS 需在系统设置里再手动信任一次）；`ca info` 会显示 SHA-256 指纹，导入到其他设备前请核对。
 
 ---
 
@@ -331,10 +333,10 @@ dist\
 
 **浏览器提示证书错误 / `NET::ERR_CERT_AUTHORITY_INVALID`**
 根证书没装好。GUI 点「安装到信任库」，或执行 `cealproxy ca install`，再确认 `ca info` 里「已安装 : true」。
-Chrome/Edge 使用 Windows 信任库，装完立即生效；Firefox 若启用了独立证书库，需在 `about:preferences#privacy` → 查看证书 → 证书颁发机构 中手动导入 `cealproxy-ca.crt`。
+Chrome/Edge 使用 Windows 信任库，装完立即生效；Firefox 若启用了独立证书库，需在 `about:preferences#privacy` → 查看证书 → 证书颁发机构 中手动导入 `cealproxy-ca.crt`（无私钥的导出文件）。
 
 **`ca install` 报「权限或安全策略限制」**
-CryptoAPI、certutil、PowerShell 三条路径都被系统拒绝，通常是安全软件或受限账户策略所致。此时手工导入即可：双击 `cealproxy-data\cealproxy-ca.crt` → 安装证书 → 当前用户 → 放入「受信任的根证书颁发机构」。
+CryptoAPI、certutil、PowerShell 三条路径都被系统拒绝，通常是安全软件或受限账户策略所致。此时手工导入即可：双击 `cealproxy-data\cealproxy-ca.crt` → 安装证书 → 当前用户 → 放入「受信任的根证书颁发机构」，或执行 `certutil -addstore -user Root cealproxy-data\cealproxy-ca.crt`。
 
 **GUI 双击没反应 / 没有窗口**
 程序会自动降级到浏览器界面并打印地址；若浏览器也没弹出，用 `cealproxy-gui.exe serve` 手动打开提示的 URL。根因一般是 WebView2 运行时缺失或当前会话不允许创建窗口（RDP/服务会话）。

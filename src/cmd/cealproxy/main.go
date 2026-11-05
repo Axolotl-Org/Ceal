@@ -135,7 +135,8 @@ func cmdCA(args []string) error {
 		if err := rt.InstallCA(); err != nil {
 			return err
 		}
-		fmt.Println("✓ 根证书已安装到当前用户「受信任的根证书颁发机构」")
+		fmt.Println("✓ 根证书已安装到当前用户「受信任的根证书颁发机构」(无需管理员)")
+		fmt.Println("  核对指纹 SHA-256:", rt.CA.Fingerprint256())
 		fmt.Println("  Chrome/Edge 立即生效；Firefox 若启用独立证书库需手动导入。")
 		return nil
 	case "uninstall":

@@ -46,6 +46,8 @@ const (
 	certStoreReadWrite         = 0x00000002
 	certEncodingX509Asn        = 1
 	certFindSha1Hash           = 0x00010000
+	certFindExisting           = 0x000d0000 // exact encoded-certificate match
+	certStoreAddReplaceExisting = 3         // idempotent re-import
 
 	hkeyCurrentUser = 0x80000001
 	keyQueryValue   = 0x0001
@@ -66,47 +68,54 @@ var certStoreRootName, _ = syscall.UTF16PtrFromString("ROOT")
 type defaultTrustStore struct{}
 
 // Trusted reports whether the root certificate is in the user's Root store.
+// "Not found" is a normal answer (false, nil), not an error.
 func (defaultTrustStore) Trusted(ca *cert.CA) bool {
 	h, err := openRootStore(false)
 	if err != nil {
+		// Store enumeration can be blocked by sandboxing; fall back to a
+		// hidden certutil listing whose output is ASCII-safe to scan.
 		return trustedViaCertutil(ca)
 	}
 	defer closeStore(h)
 	return findCert(h, ca.Cert.Raw) != 0
 }
 
-// Install adds the root certificate, trying CryptoAPI, certutil and the .NET
-// X509Store in turn so restricted environments still have a path in.
+// Install adds the root certificate to the **current user** Root store. No
+// LocalMachine access is attempted, so the whole path stays admin-free.
+// CryptoAPI is tried first (no console output to parse); the key-less export
+// written via ca.Export doubles as both the certutil/PowerShell input and the
+// file users can double-click for the manual route.
 func (defaultTrustStore) Install(ca *cert.CA) error {
 	if (defaultTrustStore{}).Trusted(ca) {
-		return nil
+		return nil // already trusted: idempotent no-op
 	}
 	var errs []string
 
+	// 1) Direct CryptoAPI write into the user's Root store.
 	if h, err := openRootStore(true); err == nil {
 		der := ca.Cert.Raw
 		var added uintptr
 		r, _, _ := procCertAddEncodedCertificateToStore.Call(
 			uintptr(h), uintptr(certEncodingX509Asn),
 			uintptr(unsafe.Pointer(&der[0])), uintptr(len(der)),
-			uintptr(3), // CERT_STORE_ADD_ALWAYS
+			uintptr(certStoreAddReplaceExisting),
 			uintptr(unsafe.Pointer(&added)),
 		)
 		if added != 0 {
 			_, _, _ = procCertFreeCertificateContext.Call(added)
 		}
+		closeStore(h)
 		if r != 0 && waitForTrust(ca, 3*time.Second) {
-			closeStore(h)
 			return nil
 		}
 		if r == 0 {
 			errs = append(errs, "CryptoAPI 导入被拒绝")
 		}
-		closeStore(h)
 	} else {
 		errs = append(errs, err.Error())
 	}
 
+	// 2) Hidden certutil against the current-user store.
 	if _, derPath, err := ca.Export(ca.Dir); err == nil {
 		out, cerr := runHidden("certutil", "-f", "-addstore", "-user", "Root", derPath)
 		if cerr == nil && waitForTrust(ca, 3*time.Second) {
@@ -117,6 +126,7 @@ func (defaultTrustStore) Install(ca *cert.CA) error {
 		errs = append(errs, err.Error())
 	}
 
+	// 3) .NET X509Store, same user store, as the last automatic attempt.
 	if _, derPath, err := ca.Export(ca.Dir); err == nil {
 		script := fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
@@ -132,27 +142,38 @@ try { $s.Add($c) } finally { $s.Close() }
 		errs = append(errs, "powershell: "+firstLine(out, perr))
 	}
 
-	return fmt.Errorf("无法安装根证书（可能是权限或安全策略限制）:\n    %s\n    请手动双击 %s 并选择「安装证书 → 当前用户 → 受信任的根证书颁发机构」",
-		strings.Join(errs, "\n    "), ca.CertPath)
+	return fmt.Errorf("无法安装根证书（可能是权限或安全策略限制）:\n    %s\n    请手动双击 %s 并选择「安装证书 → 当前用户 → 受信任的根证书颁发机构」，或执行:\n    certutil -addstore -user Root %s",
+		strings.Join(errs, "\n    "), ca.CertPath, ca.CertPath)
 }
 
 // Uninstall removes the root certificate from the user's Root store.
 func (defaultTrustStore) Uninstall(ca *cert.CA) error {
 	if !(defaultTrustStore{}).Trusted(ca) {
+		return nil // not installed: nothing to do
+	}
+	removed := false
+	if h, err := openRootStore(true); err == nil {
+		// CertDeleteCertificateFromStore frees the context on success, so the
+		// loop re-finds the next matching certificate until none is left.
+		for {
+			ctx := findCertExisting(h, ca.Cert.Raw)
+			if ctx == 0 {
+				break
+			}
+			r, _, _ := procCertDeleteCertificateFromStore.Call(ctx)
+			if r == 0 {
+				// Deletion refused (e.g. read-only handle): free what we hold.
+				_, _, _ = procCertFreeCertificateContext.Call(ctx)
+				break
+			}
+			removed = true
+		}
+		closeStore(h)
+	}
+	if removed && !(defaultTrustStore{}).Trusted(ca) {
 		return nil
 	}
-	if h, err := openRootStore(true); err == nil {
-		ctx := findCert(h, ca.Cert.Raw)
-		if ctx != 0 {
-			r, _, _ := procCertDeleteCertificateFromStore.Call(ctx)
-			closeStore(h)
-			if r != 0 && !(defaultTrustStore{}).Trusted(ca) {
-				return nil
-			}
-		} else {
-			closeStore(h)
-		}
-	}
+	// Fallback / verification path: hidden certutil with the SHA-1 thumbprint.
 	thumb := strings.ReplaceAll(ca.Fingerprint(), " ", "")
 	if out, err := runHidden("certutil", "-f", "-delstore", "-user", "Root", thumb); err != nil {
 		return fmt.Errorf("移除根证书失败: %v\n%s\n请手动在 certmgr.msc → 受信任的根证书颁发机构 中删除",
@@ -185,6 +206,20 @@ func closeStore(h syscall.Handle) {
 type cryptDataBlob struct {
 	cbData uint32
 	pbData *byte
+}
+
+// findCertExisting locates the exact encoded certificate (CERT_FIND_EXISTING),
+// which is stricter than a SHA-1 hash lookup.
+func findCertExisting(store syscall.Handle, der []byte) uintptr {
+	if len(der) == 0 {
+		return 0
+	}
+	blob := cryptDataBlob{cbData: uint32(len(der)), pbData: &der[0]}
+	ctx, _, _ := procCertFindCertificateInStore.Call(
+		uintptr(store), uintptr(certEncodingX509Asn), 0,
+		uintptr(certFindExisting), uintptr(unsafe.Pointer(&blob)), 0,
+	)
+	return ctx
 }
 
 func findCert(store syscall.Handle, der []byte) uintptr {

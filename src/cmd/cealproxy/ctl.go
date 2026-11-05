@@ -164,14 +164,18 @@ log 选项:
 
 func printCAInfo(ca *cert.CA, trusted bool) {
 	fmt.Println("根证书信息")
-	fmt.Println("  文件    :", ca.CertPath)
-	fmt.Println("  私钥    :", ca.KeyPath)
-	fmt.Println("  主体    :", ca.Cert.Subject.String())
-	fmt.Println("  序列号  :", ca.Cert.SerialNumber.Text(16))
-	fmt.Println("  生效    :", ca.Cert.NotBefore.Format("2006-01-02T15:04:05Z07:00"))
-	fmt.Println("  过期    :", ca.Cert.NotAfter.Format("2006-01-02T15:04:05Z07:00"))
-	fmt.Println("  指纹SHA1:", ca.Fingerprint())
-	fmt.Println("  已安装  :", trusted)
+	fmt.Println("  文件     :", ca.PEMPath, "(含私钥，勿外传)")
+	fmt.Println("  导出证书 :", ca.CertPath)
+	fmt.Println("  主体     :", ca.Cert.Subject.String())
+	fmt.Println("  序列号   :", ca.Cert.SerialNumber.Text(16))
+	fmt.Println("  生效     :", ca.Cert.NotBefore.Format("2006-01-02T15:04:05Z07:00"))
+	fmt.Println("  过期     :", ca.Cert.NotAfter.Format("2006-01-02T15:04:05Z07:00"))
+	fmt.Println("  指纹SHA-256:", ca.Fingerprint256())
+	fmt.Println("  指纹SHA-1  :", ca.Fingerprint(), "(对应 certutil 显示)")
+	fmt.Println("  已安装   :", trusted)
+	if !trusted {
+		fmt.Println("  手动导入 :", "certutil -addstore -user Root "+ca.CertPath)
+	}
 }
 
 func printRules(set *rules.RuleSet, filter string) {
