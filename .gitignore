@@ -2,7 +2,7 @@
 .cache/
 .toolchain/
 cealproxy-data/
-dist/cealproxy-data/
+dist/*
 *.log
 
 # local binaries produced outside dist
