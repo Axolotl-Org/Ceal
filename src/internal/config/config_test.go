@@ -58,7 +58,7 @@ func TestWantMITM(t *testing.T) {
 
 func TestLoadFileAndOverrides(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "cealproxy.json")
+	path := filepath.Join(dir, ConfigFileName)
 	body := `{"listen":"127.0.0.1:9000","rule_mode":"global","rules_update_hours":0}`
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
@@ -104,5 +104,35 @@ func TestResolveDataDirCreatesWritableDir(t *testing.T) {
 	}
 	if st, err := os.Stat(got); err != nil || !st.IsDir() {
 		t.Errorf("data dir not created: %s", got)
+	}
+}
+
+func TestSaveAndReload(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sub", ConfigFileName)
+	c := Default()
+	c.Listen = "127.0.0.1:9050"
+	c.DoHURL = "https://dns.example/dns-query"
+	if err := c.Save(path); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	re, err := Load(path)
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if re.Listen != "127.0.0.1:9050" || re.DoHURL != "https://dns.example/dns-query" {
+		t.Errorf("round trip lost values: %+v", re)
+	}
+	// Saving with defaults keeps the DoH field populated.
+	def := Default()
+	if err := def.Save(filepath.Join(dir, "def.json")); err != nil {
+		t.Fatalf("save default: %v", err)
+	}
+	re2, err := Load(filepath.Join(dir, "def.json"))
+	if err != nil {
+		t.Fatalf("reload default: %v", err)
+	}
+	if re2.DoHURL != DefaultDoHURL {
+		t.Errorf("default doh_url lost: %q", re2.DoHURL)
 	}
 }

@@ -127,6 +127,7 @@
         <div class="kv"><span>规则模式</span><span id="ruleMode">—</span></div>
         <div class="kv"><span>空 SNI</span><span id="emptySni">—</span></div>
         <div class="kv"><span>剥离端口</span><span id="mitmPorts">—</span></div>
+        <div class="kv"><span>DoH 降级</span><span class="mono" id="dohState" style="font-size:11px">—</span></div>
       </div>
 
       <div class="card">
@@ -278,9 +279,27 @@
         <label class="hint" style="width:100px">回退</label>
         <label class="chk"><input type="checkbox" id="setFallback"> 规则 IP 不可达时回退真实 DNS</label>
       </div>
+      <div class="sep"></div>
+      <h3 style="margin:0 0 10px;font-size:12px;font-weight:600;color:var(--dim);letter-spacing:.5px;text-transform:uppercase">DoH 静态降级</h3>
+      <div class="row" style="margin-bottom:10px">
+        <label class="hint" style="width:100px">DoH 降级</label>
+        <label class="chk"><input type="checkbox" id="setDoHOn"> 启用（规则 IP 为空 / 系统 DNS 失败时使用）</label>
+      </div>
+      <div class="row" style="margin-bottom:10px">
+        <label class="hint" style="width:100px">DoH 服务器</label>
+        <select id="setDoHPreset" style="min-width:280px">
+          <option value="custom">自定义…</option>
+        </select>
+        <input type="text" id="setDoHURL" class="mono" placeholder="https://1.0.0.1/dns-query" style="flex:1;min-width:220px">
+      </div>
+      <div class="hint" style="margin-bottom:12px">
+        静态降级：规则的 IP 留空时，改用上面的 DoH 服务器解析规则域名（主端点不可用自动尝试备选 223.5.5.5 / 1.1.1.1）。
+        系统 DNS 解析失败时也会自动走 DoH。关闭后完全走系统 DNS。
+      </div>
       <div class="row">
         <button class="primary" id="btnApply">保存并重启代理</button>
-        <span class="hint">修改监听地址或模式需要重启才能生效</span>
+        <button id="btnTestDoH">测试 DoH</button>
+        <span class="hint">修改监听地址或模式需要重启才能生效；设置会写入 ceal-config.json</span>
       </div>
     </div>
 
@@ -303,6 +322,14 @@ let timer = null;
 let logPaused = false;
 let logShown = [];      // entries currently rendered
 let logMax = 800;       // cap on rendered lines
+
+// DoH endpoint presets offered in the settings page.
+const DOH_PRESETS = [
+  { url: 'https://1.0.0.1/dns-query',  name: 'Cloudflare 1.0.0.1（默认）' },
+  { url: 'https://223.5.5.5/dns-query', name: '阿里 AliDNS 223.5.5.5' },
+  { url: 'https://1.1.1.1/dns-query',  name: 'Cloudflare 1.1.1.1' },
+  { url: 'https://dns.google/dns-query', name: 'Google dns.google' },
+];
 
 // ---------------------------------------------------------------- bridge
 // Two transports share one call() surface:
@@ -329,8 +356,10 @@ const api = {
   match:         host => httpGet('match', { host }),
   check:         () => httpGet('check'),
   probe:         host => httpGet('probe', { host }),
-  apply:         (listen, ruleMode, emptySni, fallback) =>
-                   httpGet('apply', { listen, rule_mode: ruleMode, empty_sni: emptySni, fallback: String(!!fallback) }),
+  test_doh:      host => httpGet('test_doh', { host: host || '' }),
+  apply:         (listen, ruleMode, emptySni, fallback, dohURL) =>
+                   httpGet('apply', { listen, rule_mode: ruleMode, empty_sni: emptySni,
+                   fallback: String(!!fallback), doh_url: dohURL || '' }),
   quit:          () => httpGet('quit'),
 };
 
@@ -389,6 +418,14 @@ function render(st) {
   $('ruleMode').textContent = st.rule_mode || '—';
   $('emptySni').textContent = st.empty_sni || '—';
   $('mitmPorts').textContent = (st.mitm_ports && st.mitm_ports.length) ? st.mitm_ports.join(', ') : '已禁用';
+  const dohEl = $('dohState');
+  if (st.doh_on) {
+    dohEl.textContent = '开启 · ' + (st.doh_endpoint || '');
+    dohEl.style.color = 'var(--ok)';
+  } else {
+    dohEl.textContent = '已关闭';
+    dohEl.style.color = 'var(--dim)';
+  }
 
   const trusted = !!st.ca_trusted;
   const caTag = $('caState');
@@ -425,6 +462,26 @@ function render(st) {
   $('setRuleMode').value = st.rule_mode || 'browser';
   $('setEmptySni').value = st.empty_sni || 'keep';
   $('setFallback').checked = !!st.fallback_dns;
+  renderDoHSettings(st);
+}
+
+// renderDoHSettings syncs the DoH controls with the current status without
+// fighting the user's typing (custom URLs are kept as-is).
+function renderDoHSettings(st) {
+  $('setDoHOn').checked = !!st.doh_on;
+  const sel = $('setDoHPreset');
+  const cur = st.doh_on ? (st.doh_endpoint || '') : (st.doh_url === 'none' ? '' : (st.doh_url || ''));
+  if (document.activeElement === $('setDoHURL')) return; // user is editing
+  const preset = DOH_PRESETS.find(p => p.url === cur);
+  if (preset) {
+    sel.value = preset.url;
+    $('setDoHURL').value = preset.url;
+  } else {
+    sel.value = 'custom';
+    $('setDoHURL').value = cur || '';
+  }
+  $('setDoHURL').disabled = !st.doh_on;
+  $('setDoHPreset').disabled = !st.doh_on;
 }
 
 async function refresh() {
@@ -523,9 +580,44 @@ $('btnCheck').onclick = withBusy($('btnCheck'), async () => {
 });
 
 $('btnApply').onclick = withBusy($('btnApply'), async () => {
+  const dohOn = $('setDoHOn').checked;
+  const dohURL = dohOn ? $('setDoHURL').value.trim() : 'none';
   const r = await call('fn_apply', $('setListen').value.trim(), $('setRuleMode').value,
-                 $('setEmptySni').value, $('setFallback').checked);
-  if (r.ok) { render(r.status); toast('设置已应用', 'ok'); } else toast(r.error, 'err');
+                 $('setEmptySni').value, $('setFallback').checked, dohURL);
+  if (r.ok) { render(r.status); toast('设置已应用并写入 ceal-config.json', 'ok'); }
+  else toast(r.error, 'err');
+});
+
+// --- DoH settings page wiring -------------------------------------------
+(function initDoHPresets() {
+  const sel = $('setDoHPreset');
+  for (const p of DOH_PRESETS) {
+    const o = document.createElement('option');
+    o.value = p.url;
+    o.textContent = p.name;
+    sel.appendChild(o);
+  }
+  sel.value = DOH_PRESETS[0].url;
+  sel.onchange = () => {
+    if (sel.value !== 'custom') $('setDoHURL').value = sel.value;
+    else { $('setDoHURL').focus(); $('setDoHURL').select(); }
+  };
+  $('setDoHURL').oninput = () => {
+    if (sel.value !== 'custom' && sel.value !== $('setDoHURL').value.trim()) sel.value = 'custom';
+  };
+  $('setDoHOn').onchange = e => {
+    $('setDoHURL').disabled = !e.target.checked;
+    $('setDoHPreset').disabled = !e.target.checked;
+  };
+})();
+
+$('btnTestDoH').onclick = withBusy($('btnTestDoH'), async () => {
+  if (!$('setDoHOn').checked) return toast('DoH 降级未开启', 'err');
+  const url = $('setDoHURL').value.trim();
+  if (!/^https:\/\/.+/i.test(url)) return toast('DoH 地址必须以 https:// 开头', 'err');
+  const r = await call('fn_test_doh', url);
+  if (r.ok) toast('DoH 正常：' + (r.result || ''), 'ok');
+  else toast(r.error || r.result || 'DoH 测试失败', 'err');
 });
 
 // ---------------------------------------------------------------- logs page

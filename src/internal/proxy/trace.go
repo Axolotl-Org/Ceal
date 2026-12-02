@@ -4,11 +4,19 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"sync/atomic"
 	"time"
 
 	"cealproxy/src/internal/rules"
 )
+
+// stackTrace captures the current goroutine stack for panic logs.
+func stackTrace() string {
+	buf := make([]byte, 16<<10)
+	n := runtime.Stack(buf, false)
+	return string(buf[:n])
+}
 
 // trace carries one request/connection's identity through the log lines so a
 // single `grep id=<n>` shows the whole path of a request.

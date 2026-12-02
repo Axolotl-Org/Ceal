@@ -35,13 +35,16 @@ type Status struct {
 	EmptySNI    string            `json:"empty_sni"`
 	MITMPorts   []int             `json:"mitm_ports"`
 	FallbackDNS bool              `json:"fallback_dns"`
+	DoHURL      string            `json:"doh_url"`
+	DoHOn       bool              `json:"doh_on"`
+	DoHEndpoint string            `json:"doh_endpoint"`
 	CATrusted   bool              `json:"ca_trusted"`
 	CAPath      string            `json:"ca_path"`
 	CAExpires   string            `json:"ca_expires"`
 	DataDir     string            `json:"data_dir"`
 	SysProxy    bool              `json:"sysproxy_supported"`
 	SysProxyOn  bool              `json:"sysproxy_enabled"`
-	Stats       STats             `json:"stats"`
+	Stats       ProxyStats        `json:"stats"`
 	LastError   string            `json:"last_error,omitempty"`
 	Log         []string          `json:"log"`
 	LogLevel    string            `json:"log_level"`
@@ -53,8 +56,8 @@ type Status struct {
 	Checks      []app.CheckResult `json:"checks,omitempty"`
 }
 
-// STats mirrors the proxy counters for JSON.
-type STats struct {
+// ProxyStats mirrors the proxy counters for JSON serialization.
+type ProxyStats struct {
 	ConnTotal   int64 `json:"conn_total"`
 	TunnelTotal int64 `json:"tunnel_total"`
 	MITMTotal   int64 `json:"mitm_total"`
@@ -87,6 +90,7 @@ type Controller struct {
 	mu     sync.Mutex
 	rt     *app.Runtime
 	cfg    *config.Config
+	cfgPath string // config file the settings page persists to ("" = default)
 	err    string
 	ring   *logging.Ring
 	log    *logging.Logger
@@ -97,11 +101,22 @@ type Controller struct {
 }
 
 // NewController prepares the controller with the initial configuration.
-func NewController(cfg *config.Config) *Controller {
+// cfgPath, when empty, resolves to the first default candidate (exe dir).
+func NewController(cfg *config.Config, cfgPath ...string) *Controller {
+	path := ""
+	if len(cfgPath) > 0 {
+		path = cfgPath[0]
+	}
+	if path == "" {
+		if cands := config.Candidates(); len(cands) > 0 {
+			path = cands[0]
+		}
+	}
 	return &Controller{
-		cfg:    cfg,
-		ring:   logging.NewRing(2000),
-		logLvl: cfg.LogLevel,
+		cfg:     cfg,
+		cfgPath: path,
+		ring:    logging.NewRing(2000),
+		logLvl:  cfg.LogLevel,
 	}
 }
 
@@ -205,11 +220,12 @@ func (c *Controller) statusLocked() Status {
 		LogFile:     c.logger().FilePath(),
 		LogSeq:      c.ring.Seq(),
 	}
-	if total, dropped, capacity := c.ring.Stats(); true {
-		st.LogTotal = total
-		st.LogDropped = dropped
-		st.LogCapacity = capacity
+	st.DoHURL = cfg.DoHURL
+	st.DoHOn = st.DoHURL != "" && st.DoHURL != "none"
+	if st.DoHOn {
+		st.DoHEndpoint = st.DoHURL
 	}
+	st.LogTotal, st.LogDropped, st.LogCapacity = c.ring.Stats()
 	if c.rt != nil {
 		st.Running = true
 		st.ProxyURL = c.rt.ProxyURL()
@@ -221,11 +237,10 @@ func (c *Controller) statusLocked() Status {
 			st.RuleCount = len(set.Rules)
 			st.RuleSource = set.Path
 		}
-		if s := c.rt.Proxy.Stats().Snapshot(); true {
-			st.Stats = STats{
-				ConnTotal: s.ConnTotal, TunnelTotal: s.TunnelTotal, MITMTotal: s.MITMTotal,
-				RuleHit: s.RuleHit, RuleMiss: s.RuleMiss, SNIReplaced: s.SNIReplaced, UpErrors: s.UpErrors,
-			}
+		s := c.rt.Proxy.Stats().Snapshot()
+		st.Stats = ProxyStats{
+			ConnTotal: s.ConnTotal, TunnelTotal: s.TunnelTotal, MITMTotal: s.MITMTotal,
+			RuleHit: s.RuleHit, RuleMiss: s.RuleMiss, SNIReplaced: s.SNIReplaced, UpErrors: s.UpErrors,
 		}
 		if c.rt.SysProx.Supported() {
 			if cur, err := c.rt.SysProx.Current(); err == nil {
@@ -368,8 +383,10 @@ func (c *Controller) Probe(host string) string {
 	return fmt.Sprintf("HTTP %d · %s", code, dur.Round(time.Millisecond))
 }
 
-// ApplyConfig switches listen/rule settings; requires a restart when running.
-func (c *Controller) ApplyConfig(listen, ruleMode, emptySNI string, fallback bool) (Status, error) {
+// ApplyConfig switches listen/rule/DoH settings; requires a restart when
+// running. The values are also persisted to the config file so the next
+// launch (CLI or GUI) keeps them.
+func (c *Controller) ApplyConfig(listen, ruleMode, emptySNI string, fallback bool, dohURL string) (Status, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	wasRunning := c.rt != nil
@@ -380,7 +397,14 @@ func (c *Controller) ApplyConfig(listen, ruleMode, emptySNI string, fallback boo
 	c.cfg.RuleMode = ruleMode
 	c.cfg.EmptySNI = emptySNI
 	c.cfg.FallbackToDNS = fallback
+	c.cfg.DoHURL = dohURL
 	c.cfg.Normalize()
+	// Persist best-effort: a failed write must not block applying settings.
+	if err := c.cfg.Save(c.cfgPath); err != nil {
+		c.err = "配置已应用但写入文件失败: " + err.Error()
+	} else {
+		c.err = ""
+	}
 	if wasRunning {
 		return c.startLocked()
 	}
@@ -400,6 +424,38 @@ func (c *Controller) ExportCA() (string, error) {
 		return "", err
 	}
 	return pemPath + "\n" + derPath, nil
+}
+
+// TestDoH probes the given DoH endpoint (or the configured one when empty) by
+// resolving a well-known domain through it. It reports the resolved IPs so the
+// user can confirm the degradation path works before relying on it.
+func (c *Controller) TestDoH(endpoint string) (string, error) {
+	ep := strings.TrimSpace(endpoint)
+	c.mu.Lock()
+	if ep == "" {
+		if c.cfg.DoHURL == "none" {
+			c.mu.Unlock()
+			return "", fmt.Errorf("DoH 降级已关闭，请先在设置中启用")
+		}
+		ep = c.cfg.DoHURL
+	}
+	c.mu.Unlock()
+	if !strings.HasPrefix(strings.ToLower(ep), "https://") {
+		return "", fmt.Errorf("DoH 地址必须以 https:// 开头: %s", ep)
+	}
+	res := rules.NewResolver(nil, time.Minute)
+	res.SetDoH(ep)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ips, err := res.LookupDoH(ctx, "cdn.jsdelivr.net")
+	if err != nil {
+		return "", fmt.Errorf("DoH 测试失败 (%s): %w", ep, err)
+	}
+	parts := make([]string, len(ips))
+	for i, ip := range ips {
+		parts[i] = ip.String()
+	}
+	return ep + " → " + strings.Join(parts, ", "), nil
 }
 
 // ------------------------------------------------ helpers

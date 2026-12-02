@@ -67,6 +67,7 @@ func cmdRun(args []string) error {
 	fs.Float64Var(&c.cfgFlags.updateHrs, "update-hours", -1, "rule update interval hours")
 	fs.BoolVar(&c.cfgFlags.noMITM, "no-mitm", false, "disable TLS interception")
 	fs.BoolVar(&c.cfgFlags.verify, "verify-upstream", false, "verify upstream certificate")
+	fs.StringVar(&c.cfgFlags.doHURL, "doh-url", "", "DoH endpoint (none to disable)")
 	fs.BoolVar(&c.cfgFlags.sysProxy, "system-proxy", false, "set the system proxy while running")
 	fs.StringVar(&c.cfgFlags.logLevel, "log-level", "", "debug|info|warn|error")
 	fs.StringVar(&c.cfgFlags.logFile, "log-file", "", "log to file")

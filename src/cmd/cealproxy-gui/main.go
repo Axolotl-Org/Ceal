@@ -42,35 +42,44 @@ func main() {
 		}
 	}
 
-	cfg, err := config.Load("")
+	// Resolve the config file the same way Load does, so the settings page
+	// persists to the file the user actually has (or the first candidate).
+	cfgPath := ""
+	for _, cand := range config.Candidates() {
+		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+			cfgPath = cand
+			break
+		}
+	}
+	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		fatal("配置读取失败: " + err.Error())
 	}
 
 	if forceBrowser {
-		runBrowser(cfg, "")
+		runBrowser(cfg, cfgPath, "")
 		return
 	}
 
 	probe := gui.ProbeWebView2()
 	if !probe.Usable() {
-		runBrowser(cfg, probe.Reason)
+		runBrowser(cfg, cfgPath, probe.Reason)
 		return
 	}
 
-	if err := gui.Run(cfg); err != nil {
-		runBrowser(cfg, "WebView2 初始化失败: "+err.Error())
+	if err := gui.Run(cfg, cfgPath); err != nil {
+		runBrowser(cfg, cfgPath, "WebView2 初始化失败: "+err.Error())
 	}
 }
 
 // runBrowser starts the browser transport and tells the user why, if relevant.
-func runBrowser(cfg *config.Config, reason string) {
+func runBrowser(cfg *config.Config, cfgPath, reason string) {
 	if reason != "" {
 		logging.Simple("warn").Warn("改用浏览器界面", "reason", reason)
 		fmt.Fprintf(os.Stderr, "提示: %s\n改用浏览器界面。\n", reason)
 		gui.Notify("CealProxy 提示", reason+"\n\n将改用浏览器界面（自动打开）。")
 	}
-	if err := gui.RunBrowser(cfg); err != nil {
+	if err := gui.RunBrowser(cfg, cfgPath); err != nil {
 		fatal(err.Error())
 	}
 }

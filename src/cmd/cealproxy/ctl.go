@@ -26,6 +26,7 @@ type cfgOverrides struct {
 	listen    string
 	ruleMode  string
 	emptySNI  string
+	doHURL    string
 	logLevel  string
 	logFile   string
 	noLogFile bool
@@ -62,6 +63,9 @@ func (c *ctl) load() error {
 	}
 	if f.verify {
 		cfg.VerifyUpstream = true
+	}
+	if f.doHURL != "" {
+		cfg.DoHURL = f.doHURL
 	}
 	if f.updateHrs >= 0 {
 		cfg.RulesUpdateHours = f.updateHrs
@@ -132,7 +136,7 @@ func usage() {
 
 run 选项:
   -l, --listen <addr>     监听地址 (默认 127.0.0.1:8899)
-  -c, --config <file>     配置文件 (默认 exe 同目录 cealproxy.json)
+  -c, --config <file>     配置文件 (默认 exe 同目录 ceal-config.json)
       --data-dir <dir>    数据目录 (根证书/规则缓存/日志)
       --rule-mode <m>     browser|global|all (默认 browser)
       --empty-sni <m>     keep|random|strip (默认 keep)
@@ -140,6 +144,7 @@ run 选项:
       --update-hours <h>  自动更新间隔小时 (0 关闭, 默认 6)
       --no-mitm           关闭 TLS 剥离 (仅 TCP 转发)
       --verify-upstream   校验上游证书 (SNI 伪造时通常不可用)
+      --doh-url <url>     DoH 服务器 (默认 https://1.0.0.1/dns-query, 失败自动用备选, none 关闭)
       --system-proxy      顺带把 Windows 系统代理指向本实例
       --log-level <lvl>   debug|info|warn|error (默认 info)
       --log-file <file>   日志文件路径 (默认 <数据目录>/cealproxy.log)

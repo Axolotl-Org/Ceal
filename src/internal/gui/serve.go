@@ -134,9 +134,16 @@ func (s *Served) handleAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(s.ctl.Check())
 	case "probe":
 		writeJSON(map[string]string{"result": s.ctl.Probe(get("host", ""))})
+	case "test_doh":
+		out, err := s.ctl.TestDoH(get("host", ""))
+		writeJSON(result{OK: err == nil, Status: map[string]string{"result": out}, Error: errText(err)})
 	case "apply":
-		st, err := s.ctl.ApplyConfig(get("listen", s.ctl.cfg.Listen), get("rule_mode", s.ctl.cfg.RuleMode),
-			get("empty_sni", s.ctl.cfg.EmptySNI), get("fallback", "true") == "true")
+		st, err := s.ctl.ApplyConfig(
+			get("listen", s.ctl.cfg.Listen),
+			get("rule_mode", s.ctl.cfg.RuleMode),
+			get("empty_sni", s.ctl.cfg.EmptySNI),
+			get("fallback", "true") == "true",
+			get("doh_url", s.ctl.cfg.DoHURL))
 		writeJSON(result{OK: err == nil, Status: st, Error: errText(err)})
 	case "quit":
 		writeJSON(map[string]bool{"ok": true})

@@ -178,6 +178,24 @@ func (s *Server) candidates(ctx context.Context, host, port string, rule *rules.
 
 	if ip := rules.ParseIPLiteral(target); ip != nil {
 		add(rules.JoinHostPort(ip.String(), port), ruleSNI, false)
+	} else if rule != nil && rule.Target == "" && s.res.DoHEnabled() {
+		// Degradation: the rule pins no IP, so the rule's own domain (or the
+		// original host) is resolved through the fixed DoH endpoint first,
+		// then through the system resolver as a backup candidate.
+		dohTarget := target
+		if ips, err := s.res.LookupDoH(ctx, dohTarget); err == nil {
+			s.log.Debug("DoH 解析规则目标", "target", dohTarget, "ips", ipStrings(ips))
+			for _, ip := range ips {
+				add(rules.JoinHostPort(ip.String(), port), ruleSNI, false)
+			}
+		} else {
+			s.log.Warn("DoH 解析规则目标失败", "target", dohTarget, "err", err)
+		}
+		if ips, err := s.res.Lookup(ctx, target); err == nil {
+			for _, ip := range ips {
+				add(rules.JoinHostPort(ip.String(), port), ruleSNI, false)
+			}
+		}
 	} else {
 		ips, err := s.res.Lookup(ctx, target)
 		if err != nil && (rule == nil || !s.cfg.FallbackToDNS) {

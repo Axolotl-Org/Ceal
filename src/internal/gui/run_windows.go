@@ -18,12 +18,13 @@ import (
 var indexHTML string
 
 // Run opens the native window and blocks until it is closed.
-// It must be called from the main goroutine.
+// It must be called from the main goroutine. cfgPath is the config file the
+// settings page persists to ("" = first default candidate).
 //
 // go-webview2 panics inside a C callback when embedding fails (nil controller
 // dereference), which would otherwise kill the process with no message. The
 // recover converts that into an error so the caller can fall back to the browser.
-func Run(cfg *config.Config) (err error) {
+func Run(cfg *config.Config, cfgPath string) (err error) {
 	runtime.LockOSThread() // the WebView2 message loop must stay on one thread
 
 	defer func() {
@@ -48,7 +49,7 @@ func Run(cfg *config.Config) (err error) {
 	}
 	defer w.Destroy()
 
-	ctl := NewController(cfg)
+	ctl := NewController(cfg, cfgPath)
 	defer ctl.Close()
 
 	// Every binding returns a JSON string; the page parses it. Keeping the
@@ -103,8 +104,12 @@ func Run(cfg *config.Config) (err error) {
 	bindJSON(w, "fn_probe", func(host string) string {
 		return mustJSON(map[string]string{"result": ctl.Probe(host)})
 	})
-	bindJSON(w, "fn_apply", func(listen, ruleMode, emptySNI string, fallback bool) string {
-		st, err := ctl.ApplyConfig(listen, ruleMode, emptySNI, fallback)
+	bindJSON(w, "fn_test_doh", func(host string) string {
+		out, err := ctl.TestDoH(host)
+		return resultJSON(map[string]string{"result": out}, err)
+	})
+	bindJSON(w, "fn_apply", func(listen, ruleMode, emptySNI string, fallback bool, dohURL string) string {
+		st, err := ctl.ApplyConfig(listen, ruleMode, emptySNI, fallback, dohURL)
 		return resultJSON(st, err)
 	})
 	bindJSON(w, "fn_quit", func() string {

@@ -6,7 +6,7 @@
   "empty_sni": "keep",
   "verify_upstream": false,
   "fallback_to_dns": true,
-  "mitm_ports": [443],
+  "doh_url": "https://1.0.0.1/dns-query",  "mitm_ports": [443],
   "log_level": "info",
   "dial_timeout_seconds": 15,
   "upstream_idle_seconds": 90,

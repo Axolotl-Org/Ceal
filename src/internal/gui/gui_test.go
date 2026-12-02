@@ -19,7 +19,7 @@ func testController(t *testing.T) *Controller {
 	cfg := config.Default()
 	cfg.Listen = "127.0.0.1:0"
 	cfg.RulesUpdateHours = 0
-	c := NewController(cfg)
+	c := NewController(cfg, filepath.Join(t.TempDir(), config.ConfigFileName))
 	t.Cleanup(c.Close)
 	return c
 }
@@ -102,8 +102,11 @@ func TestListRulesFilter(t *testing.T) {
 }
 
 func TestApplyConfigWhileStopped(t *testing.T) {
-	c := testController(t)
-	st, err := c.ApplyConfig("127.0.0.1:9001", "global", "strip", false)
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, config.ConfigFileName)
+	c := NewController(config.Default(), cfgPath)
+	t.Cleanup(c.Close)
+	st, err := c.ApplyConfig("127.0.0.1:9001", "global", "strip", false, "none")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,15 +116,31 @@ func TestApplyConfigWhileStopped(t *testing.T) {
 	if st.FallbackDNS {
 		t.Error("fallback flag not applied")
 	}
+	if st.DoHOn {
+		t.Error("DoH should be disabled after applying 'none'")
+	}
+	// The settings must be persisted to the config file.
+	re, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatalf("reload saved config: %v", err)
+	}
+	if re.Listen != "127.0.0.1:9001" || re.DoHURL != "none" {
+		t.Errorf("settings not persisted: listen=%s doh=%s", re.Listen, re.DoHURL)
+	}
 }
 
 func TestApplyConfigRestartsRunningProxy(t *testing.T) {
-	c := testController(t)
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, config.ConfigFileName)
+	cfg := config.Default()
+	cfg.Listen = "127.0.0.1:0"
+	c := NewController(cfg, cfgPath)
+	t.Cleanup(c.Close)
 	if _, err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
 	before := c.Status().ProxyURL
-	st, err := c.ApplyConfig("127.0.0.1:0", "browser", "keep", true)
+	st, err := c.ApplyConfig("127.0.0.1:0", "browser", "keep", true, config.DefaultDoHURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,6 +149,9 @@ func TestApplyConfigRestartsRunningProxy(t *testing.T) {
 	}
 	if st.ProxyURL == "" {
 		t.Errorf("proxy url missing after restart (before=%s)", before)
+	}
+	if !st.DoHOn {
+		t.Error("DoH should be enabled with the default endpoint")
 	}
 }
 
@@ -377,7 +399,7 @@ func TestHTTPTransportMatchesControllerAPI(t *testing.T) {
 	// Every command the front-end may issue; unknown ones must 404, these must not.
 	commands := []string{
 		"status", "start", "stop", "install_ca", "export_ca", "set_sysproxy",
-		"update_rules", "list_rules", "match", "check", "probe", "apply",
+		"update_rules", "list_rules", "match", "check", "probe", "apply", "test_doh",
 		"logs", "set_log_level", "clear_logs", "export_logs",
 	}
 	for _, cmd := range commands {

@@ -149,6 +149,7 @@ func New(opts Options) (*Runtime, error) {
 	rt.Rules = store
 
 	res := rules.NewResolver(log.Logger, 5*time.Minute)
+	res.SetDoH(cfg.DoHURL) // 空值/默认 → 1.0.0.1，"none" → 关闭 DoH 降级
 	rt.Proxy = proxy.New(cfg, store, ca, res, log.Logger)
 	return rt, nil
 }

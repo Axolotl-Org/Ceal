@@ -56,8 +56,8 @@ if ($LASTEXITCODE -ne 0) { throw 'gui build failed' }
 # Ship the rule file next to the exes so it can be edited without a rebuild
 # (the same rules are also embedded as an offline fallback).
 Copy-Item (Join-Path $root 'Cealing-Host.json') (Join-Path $dist 'Cealing-Host.json') -Force
-if (Test-Path (Join-Path $root 'cealproxy.example.json')) {
-    Copy-Item (Join-Path $root 'cealproxy.example.json') (Join-Path $dist 'cealproxy.example.json') -Force
+if (Test-Path (Join-Path $root 'ceal-config.json')) {
+    Copy-Item (Join-Path $root 'ceal-config.json') (Join-Path $dist 'ceal-config.json') -Force
 }
 if (Test-Path (Join-Path $root 'README.md')) {
     Copy-Item (Join-Path $root 'README.md') (Join-Path $dist 'README.md') -Force

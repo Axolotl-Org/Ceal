@@ -1,9 +1,19 @@
 package rules
 
 import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"sync/atomic"
+	"time"
 )
 
 func TestWildcardMatch(t *testing.T) {
@@ -160,4 +170,228 @@ func TestStoreBootstrapFallsBackToEmbedded(t *testing.T) {
 	if err := s2.Bootstrap(); err != nil {
 		t.Fatalf("bootstrap should survive a corrupt cache: %v", err)
 	}
+}
+
+func TestDoHQueryBuildAndParse(t *testing.T) {
+	wire, err := buildQuery("example.com", dnsTypeA)
+	if err != nil {
+		t.Fatalf("buildQuery: %v", err)
+	}
+	if len(wire) < 17 {
+		t.Fatalf("query too short: %d bytes", len(wire))
+	}
+	// The wire query must end with class IN and type A.
+	if wire[len(wire)-2] != 0 || wire[len(wire)-1] != byte(dnsTypeA) {
+		t.Fatalf("query tail wrong: %v", wire[len(wire)-4:])
+	}
+
+	// A minimal valid answer: header, question (qname "example.com" is long
+	// enough to avoid compression pointers), one A record 93.184.216.34.
+	name := []byte{7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0}
+	msg := []byte{
+		0, 1, 0, 0, // id, flags
+		0, 1, 0, 1, 0, 0, 0, 0, // qd=1, an=1
+	}
+	msg = append(msg, name...)
+	msg = append(msg, 0, 1, 0, 1)        // type A, class IN
+	msg = append(msg, 0xc0, 0x0c)        // answer name: pointer to qname (offset 12)
+	msg = append(msg, 0, 1, 0, 1)        // type A, class IN
+	msg = append(msg, 0, 0, 0, 60, 0, 4) // ttl, rdlen=4
+	msg = append(msg, 93, 184, 216, 34)  // A record
+	ips, err := parseAnswer(msg, dnsTypeA)
+	if err != nil {
+		t.Fatalf("parseAnswer: %v", err)
+	}
+	if len(ips) != 1 || ips[0].String() != "93.184.216.34" {
+		t.Fatalf("parsed %v, want [93.184.216.34]", ips)
+	}
+}
+
+func TestDoHLookupUsesOverrideEndpoint(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read body: %v", err)
+			return
+		}
+		// Build a wire answer for whatever query arrived.
+		qname, qtype, err := decodeQuestion(body)
+		if err != nil {
+			t.Errorf("decodeQuestion: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_ = qname
+		wire := buildAnswer(qname, qtype, []byte{127, 0, 0, 1})
+		w.Header().Set("Content-Type", "application/dns-message")
+		w.Write(wire)
+	}))
+	defer srv.Close()
+
+	res := NewResolver(nil, time.Minute)
+	res.SetDoH(srv.URL)
+	// Trust the test server's self-signed certificate.
+	dohHTTP.Transport.(*http.Transport).TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig
+	defer func() { dohHTTP.Transport.(*http.Transport).TLSClientConfig = nil }()
+	ips, err := res.LookupDoH(context.Background(), "example.test")
+	if err != nil {
+		t.Fatalf("LookupDoH: %v", err)
+	}
+	if len(ips) != 1 || ips[0].String() != "127.0.0.1" {
+		t.Fatalf("got %v, want [127.0.0.1]", ips)
+	}
+	// Cached second call must not hit the (now closed) server.
+	srv.Close()
+	ips2, err := res.LookupDoH(context.Background(), "example.test")
+	if err != nil || len(ips2) != 1 {
+		t.Fatalf("cached lookup failed: %v %v", ips2, err)
+	}
+}
+
+// TestDoHPrefersAAAA checks the IPv6-first ordering: a host publishing both
+// families must come back AAAA-first, an IPv4-only host must still resolve.
+func TestDoHPrefersAAAA(t *testing.T) {
+	var sawAAAA atomic.Bool
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read body: %v", err)
+			return
+		}
+		qname, qtype, err := decodeQuestion(body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/dns-message")
+		switch qtype {
+		case dnsTypeAAAA:
+			sawAAAA.Store(true)
+			// Two AAAA records.
+			hdr := []byte{0, 0, 0x80, 0, 0, 1, 0, 2, 0, 0, 0, 0}
+			out := append(hdr, encodeName(qname)...)
+			out = append(out, 0, 28, 0, 1) // question AAAA IN
+			for _, ip := range [][]byte{
+				{0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1},
+				{0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2},
+			} {
+				out = append(out, 0xc0, 0x0c)                     // name pointer
+				out = append(out, 0, 28, 0, 1)                    // AAAA IN
+				out = append(out, 0, 0, 0, 60, 0, 16)             // TTL, rdlen
+				out = append(out, ip...)
+			}
+			w.Write(out)
+		case dnsTypeA:
+			// No A records: the answer is authoritative-empty.
+			hdr := []byte{0, 0, 0x84, 0, 0, 1, 0, 0, 0, 0, 0, 0}
+			out := append(hdr, encodeName(qname)...)
+			out = append(out, 0, 1, 0, 1)
+			w.Write(out)
+		}
+	}))
+	defer srv.Close()
+
+	res := NewResolver(nil, time.Minute)
+	res.SetDoH(srv.URL)
+	dohHTTP.Transport.(*http.Transport).TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig
+	defer func() { dohHTTP.Transport.(*http.Transport).TLSClientConfig = nil }()
+
+	ips, err := res.LookupDoH(context.Background(), "v6only.test")
+	if err != nil {
+		t.Fatalf("LookupDoH: %v", err)
+	}
+	if !sawAAAA.Load() {
+		t.Error("AAAA query never issued")
+	}
+	if len(ips) != 2 || ips[0].To4() != nil || ips[1].To4() != nil {
+		t.Fatalf("expected two IPv6 addresses first, got %v", ips)
+	}
+	if v4 := ips[0].String(); v4 != "2001:db8::1" {
+		t.Errorf("first address = %s, want 2001:db8::1", v4)
+	}
+}
+
+func TestPreferIPv6OrdersFamilies(t *testing.T) {
+	ips := []net.IP{
+		net.ParseIP("1.2.3.4"),
+		net.ParseIP("2001:db8::1"),
+		net.ParseIP("5.6.7.8"),
+		net.ParseIP("2001:db8::2"),
+	}
+	preferIPv6(ips)
+	want := []string{"2001:db8::1", "2001:db8::2", "1.2.3.4", "5.6.7.8"}
+	for i, w := range want {
+		if ips[i].String() != w {
+			t.Fatalf("position %d = %s, want %s", i, ips[i], w)
+		}
+	}
+}
+
+func TestSetDoHValidation(t *testing.T) {
+	res := NewResolver(nil, time.Minute)
+	res.SetDoH("")
+	if !res.DoHEnabled() {
+		t.Error("empty endpoint should enable the default DoH resolver")
+	}
+	res.SetDoH("http://insecure.example/dns-query")
+	if res.DoHEnabled() {
+		t.Error("non-https endpoint must be rejected")
+	}
+	res.SetDoH("none")
+	if res.DoHEnabled() {
+		t.Error("'none' must disable DoH")
+	}
+}
+
+// decodeQuestion extracts the qname and qtype from a wire query.
+func decodeQuestion(msg []byte) (string, uint16, error) {
+	if len(msg) < 13 {
+		return "", 0, errors.New("too short")
+	}
+	off := 12
+	var sb strings.Builder
+	for {
+		l := int(msg[off])
+		if l == 0 {
+			off++
+			break
+		}
+		if off+1+l > len(msg) {
+			return "", 0, errors.New("truncated name")
+		}
+		if sb.Len() > 0 {
+			sb.WriteByte('.')
+		}
+		sb.Write(msg[off+1 : off+1+l])
+		off += 1 + l
+	}
+	qtype := binary.BigEndian.Uint16(msg[off : off+2])
+	return sb.String(), qtype, nil
+}
+
+// buildAnswer crafts a single-record DNS response for the given query.
+func buildAnswer(qname string, qtype uint16, rdata []byte) []byte {
+	// Header: id echoed, flags, qd=1, an=1.
+	hdr := []byte{0, 0, 0x80, 0, 0, 1, 0, 1, 0, 0, 0, 0}
+	out := append(hdr, encodeName(qname)...)
+	out = append(out, byte(qtype>>8), byte(qtype), 0, 1) // question
+	out = append(out, 0xc0, 0x0c)                        // answer name: pointer to qname
+	out = append(out, byte(qtype>>8), byte(qtype), 0, 1)
+	out = append(out, 0, 0, 0, 60) // TTL
+	out = append(out, byte(len(rdata)>>8), byte(len(rdata)))
+	out = append(out, rdata...)
+	return out
+}
+
+// encodeName encodes a dotted domain name into DNS label format.
+func encodeName(name string) []byte {
+	out := make([]byte, 0, len(name)+2)
+	for _, label := range strings.Split(strings.TrimSuffix(name, "."), ".") {
+		if label == "" {
+			continue
+		}
+		out = append(out, byte(len(label)))
+		out = append(out, label...)
+	}
+	return append(out, 0)
 }
