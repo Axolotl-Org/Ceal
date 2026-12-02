@@ -176,54 +176,69 @@ func (s *Server) candidates(ctx context.Context, host, port string, rule *rules.
 			"target", target, "sni", displaySNI(ruleSNI), "empty_sni_policy", s.cfg.EmptySNI)
 	}
 
-	if ip := rules.ParseIPLiteral(target); ip != nil {
-		add(rules.JoinHostPort(ip.String(), port), ruleSNI, false)
-	} else if rule != nil && rule.Target == "" && s.res.DoHEnabled() {
-		// Degradation: the rule pins no IP, so the rule's own domain (or the
-		// original host) is resolved through the fixed DoH endpoint first,
-		// then through the system resolver as a backup candidate.
-		dohTarget := target
-		if ips, err := s.res.LookupDoH(ctx, dohTarget); err == nil {
-			s.log.Debug("DoH 解析规则目标", "target", dohTarget, "ips", ipStrings(ips))
-			for _, ip := range ips {
-				add(rules.JoinHostPort(ip.String(), port), ruleSNI, false)
-			}
-		} else {
-			s.log.Warn("DoH 解析规则目标失败", "target", dohTarget, "err", err)
-		}
-		if ips, err := s.res.Lookup(ctx, target); err == nil {
-			for _, ip := range ips {
-				add(rules.JoinHostPort(ip.String(), port), ruleSNI, false)
-			}
-		}
-	} else {
-		ips, err := s.res.Lookup(ctx, target)
-		if err != nil && (rule == nil || !s.cfg.FallbackToDNS) {
-			return nil, fmt.Errorf("解析 %s 失败: %w", target, err)
-		}
-		if err == nil {
-			s.log.Debug("解析规则目标", "target", target, "ips", ipStrings(ips))
-		}
-		for _, ip := range ips {
-			add(rules.JoinHostPort(ip.String(), port), ruleSNI, false)
+	// Collect candidate IPs for the primary target.
+	ips, err := s.resolveTarget(ctx, target, rule)
+	if err != nil {
+		if rule == nil || !s.cfg.FallbackToDNS {
+			return nil, err
 		}
 	}
+	for _, ip := range ips {
+		add(rules.JoinHostPort(ip.String(), port), ruleSNI, false)
+	}
+
 	if len(out) == 0 && (rule == nil || !s.cfg.FallbackToDNS) {
 		return nil, fmt.Errorf("解析 %s 无结果", target)
 	}
 
 	// Fallback: real DNS for the original host, keeping the original SNI.
 	if rule != nil && s.cfg.FallbackToDNS && target != host {
-		if ips, err := s.res.Lookup(ctx, host); err == nil {
-			s.log.Debug("准备回退地址", "host", host, "ips", ipStrings(ips))
-			for _, ip := range ips {
+		if fallbackIPs, fallbackErr := s.res.Lookup(ctx, host); fallbackErr == nil {
+			s.log.Debug("准备回退地址", "host", host, "ips", ipStrings(fallbackIPs))
+			for _, ip := range fallbackIPs {
 				add(rules.JoinHostPort(ip.String(), port), host, true)
 			}
 		} else {
-			s.log.Debug("回退地址解析失败", "host", host, "err", err)
+			s.log.Debug("回退地址解析失败", "host", host, "err", fallbackErr)
 		}
 	}
 	return out, nil
+}
+
+// resolveTarget resolves a target (IP literal, hostname) to candidate IPs.
+// When the rule pins no IP and DoH is enabled, both DoH and system DNS are
+// tried so the caller gets a larger candidate pool.
+func (s *Server) resolveTarget(ctx context.Context, target string, rule *rules.Rule) ([]net.IP, error) {
+	if ip := rules.ParseIPLiteral(target); ip != nil {
+		return []net.IP{ip}, nil
+	}
+
+	var allIPs []net.IP
+	var lastErr error
+
+	// Rule pins no IP and DoH is enabled → try DoH first.
+	if rule != nil && rule.Target == "" && s.res.DoHEnabled() {
+		if dohIPs, err := s.res.LookupDoH(ctx, target); err == nil {
+			s.log.Debug("DoH 解析规则目标", "target", target, "ips", ipStrings(dohIPs))
+			allIPs = append(allIPs, dohIPs...)
+		} else {
+			s.log.Warn("DoH 解析规则目标失败", "target", target, "err", err)
+			lastErr = err
+		}
+	}
+
+	// Always try system DNS as well (adds more candidates).
+	if sysIPs, err := s.res.Lookup(ctx, target); err == nil {
+		s.log.Debug("解析规则目标", "target", target, "ips", ipStrings(sysIPs))
+		allIPs = append(allIPs, sysIPs...)
+	} else {
+		lastErr = err
+	}
+
+	if len(allIPs) == 0 {
+		return nil, fmt.Errorf("解析 %s 失败: %w", target, lastErr)
+	}
+	return allIPs, nil
 }
 
 // pickSNI decides the upstream SNI for host given the matched rule.

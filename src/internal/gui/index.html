@@ -5,337 +5,1034 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CealProxy</title>
 <style>
+  /* ═══════════════════════════════════════════════════
+     CealProxy 2.0 — Modern Dark UI
+     ═══════════════════════════════════════════════════ */
+
   :root {
-    --bg: #0f1115;
-    --panel: #171a21;
-    --panel-2: #1e222b;
-    --line: #2a2f3a;
-    --text: #e6e9ef;
-    --dim: #9aa3b2;
-    --accent: #4f8cff;
-    --ok: #35c48a;
-    --warn: #f5a524;
-    --err: #ef5350;
+    /* Base */
+    --bg-deep:     #0a0b10;
+    --bg-elev:     #11131b;
+    --bg-surface:  #171a24;
+    --bg-soft:     #1c202d;
+    --bg-hover:    #222736;
+
+    /* Borders & Dividers */
+    --border:      #262b3a;
+    --border-soft: #1e2230;
+    --divider:     #1e2230;
+
+    /* Text */
+    --text:        #e8ecf4;
+    --text-dim:    #94a0b8;
+    --text-mute:   #6b7489;
+    --text-accent: #ffffff;
+
+    /* Accent Colors */
+    --accent:        #6366f1;
+    --accent-hover:  #818cf8;
+    --accent-glow:   rgba(99, 102, 241, 0.35);
+    --success:       #22c55e;
+    --success-soft:  rgba(34, 197, 94, 0.15);
+    --warn:          #f59e0b;
+    --warn-soft:     rgba(245, 158, 11, 0.15);
+    --danger:        #ef4444;
+    --danger-soft:   rgba(239, 68, 68, 0.15);
+    --info:          #3b82f6;
+    --info-soft:     rgba(59, 130, 246, 0.15);
+
+    /* Shadows */
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.5);
+    --shadow-glow-accent: 0 0 20px var(--accent-glow);
+
+    /* Layout */
+    --sidebar-w: 240px;
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
   }
+
   * { box-sizing: border-box; }
-  body {
-    margin: 0; font: 13px/1.5 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-    background: var(--bg); color: var(--text); user-select: none; overflow: hidden;
+
+  html, body {
+    margin: 0;
+    height: 100%;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--text);
+    background: var(--bg-deep);
+    user-select: none;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
   }
-  header {
-    display: flex; align-items: center; gap: 12px;
-    padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--line);
+
+  /* ── App Layout ── */
+  .app {
+    display: grid;
+    grid-template-columns: var(--sidebar-w) 1fr;
+    height: 100vh;
+    background: var(--bg-deep);
   }
-  .logo { font-weight: 600; font-size: 15px; letter-spacing: .3px; }
-  .ver { color: var(--dim); font-size: 12px; }
-  .spacer { flex: 1; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); display: inline-block; }
-  .dot.on { background: var(--ok); box-shadow: 0 0 8px rgba(53,196,138,.8); }
-  .dot.off { background: #555; }
-  button {
-    font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line);
-    border-radius: 7px; padding: 7px 13px; cursor: pointer; transition: .15s;
+
+  /* ── Sidebar ── */
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-elev);
+    border-right: 1px solid var(--border-soft);
+    padding: 20px 16px;
+    gap: 20px;
   }
-  button:hover:not(:disabled) { background: #252a34; border-color: #39404e; }
-  button:disabled { opacity: .45; cursor: not-allowed; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-  button.primary:hover:not(:disabled) { background: #6a9cff; }
-  button.danger { border-color: #5a2a2a; color: #ffb4b4; }
-  nav {
-    display: flex; gap: 4px; padding: 0 16px; background: var(--panel);
-    border-bottom: 1px solid var(--line);
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 4px;
   }
-  nav button {
-    background: none; border: none; border-bottom: 2px solid transparent;
-    border-radius: 0; padding: 10px 14px; color: var(--dim);
+
+  .brand-logo {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, var(--accent) 0%, #a855f7 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 16px;
+    color: white;
+    box-shadow: 0 4px 12px var(--accent-glow);
   }
-  nav button.active { color: var(--text); border-bottom-color: var(--accent); }
-  main { padding: 16px; height: calc(100vh - 106px); overflow: auto; }
+
+  .brand-text {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .brand-name {
+    font-weight: 600;
+    font-size: 15px;
+    letter-spacing: 0.3px;
+  }
+
+  .brand-ver {
+    font-size: 11px;
+    color: var(--text-mute);
+  }
+
+  .nav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+  }
+
+  .nav-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    border-radius: var(--radius-md);
+    color: var(--text-dim);
+    cursor: pointer;
+    font-weight: 500;
+    transition: all 0.15s ease;
+    border: 1px solid transparent;
+  }
+
+  .nav-item:hover {
+    color: var(--text);
+    background: var(--bg-hover);
+  }
+
+  .nav-item.active {
+    color: var(--text-accent);
+    background: var(--accent);
+    border-color: var(--accent);
+    box-shadow: var(--shadow-glow-accent);
+  }
+
+  .nav-item.active:hover {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+
+  .nav-icon {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .nav-icon svg {
+    width: 100%;
+    height: 100%;
+    fill: currentColor;
+  }
+
+  /* ── Main Area ── */
+  .main {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* Top Bar */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 24px;
+    background: var(--bg-elev);
+    border-bottom: 1px solid var(--border-soft);
+  }
+
+  .page-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 14px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 500;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+  }
+
+  .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--text-mute);
+    position: relative;
+  }
+
+  .status-dot.running {
+    background: var(--success);
+    box-shadow: 0 0 0 3px var(--success-soft);
+    animation: pulse-dot 2s infinite;
+  }
+
+  @keyframes pulse-dot {
+    0%, 100% { box-shadow: 0 0 0 3px var(--success-soft); }
+    50% { box-shadow: 0 0 0 6px rgba(34, 197, 94, 0.1); }
+  }
+
+  .status-dot.stopped { background: var(--danger); }
+
+  /* Content */
+  .content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 24px;
+  }
+
   .page { display: none; }
   .page.active { display: block; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+
+  /* ── Buttons ── */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font: inherit;
+    font-weight: 500;
+    color: var(--text);
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 8px 16px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+  }
+
+  .btn:hover:not(:disabled) {
+    background: var(--bg-hover);
+    border-color: #3a4158;
+  }
+
+  .btn:active:not(:disabled) { transform: scale(0.98); }
+
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: white;
+    box-shadow: 0 2px 8px var(--accent-glow);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+
+  .btn-success {
+    background: var(--success);
+    border-color: var(--success);
+    color: white;
+  }
+  .btn-success:hover:not(:disabled) { background: #16a34a; }
+
+  .btn-danger {
+    background: transparent;
+    border-color: var(--danger);
+    color: var(--danger);
+  }
+  .btn-danger:hover:not(:disabled) {
+    background: var(--danger-soft);
+  }
+
+  .btn-sm { padding: 5px 12px; font-size: 12px; border-radius: var(--radius-sm); }
+  .btn-lg { padding: 10px 22px; font-size: 14px; }
+
+  .btn-group { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  /* ── Cards ── */
   .card {
-    background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px;
+    background: var(--bg-elev);
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-lg);
+    padding: 20px;
   }
-  .card h3 { margin: 0 0 10px; font-size: 12px; font-weight: 600; color: var(--dim); letter-spacing: .5px; text-transform: uppercase; }
-  .kv { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; }
-  .kv span:first-child { color: var(--dim); }
-  .kv span:last-child { font-variant-numeric: tabular-nums; text-align: right; word-break: break-all; }
-  .stat { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  input[type=text], select {
-    font: inherit; color: var(--text); background: var(--bg);
-    border: 1px solid var(--line); border-radius: 7px; padding: 7px 10px; min-width: 160px;
+
+  .card + .card { margin-top: 16px; }
+
+  .card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 16px;
   }
-  input[type=text]:focus, select:focus { outline: none; border-color: var(--accent); }
-  label.chk { display: inline-flex; align-items: center; gap: 7px; color: var(--dim); }
-  table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { color: var(--dim); font-weight: 600; position: sticky; top: 0; background: var(--panel); }
-  tbody tr:hover { background: #1b1f27; }
-  td.mono, .mono { font-family: Consolas, "Cascadia Mono", monospace; }
-  .tag { display: inline-block; padding: 1px 7px; border-radius: 20px; font-size: 11px; border: 1px solid var(--line); color: var(--dim); }
-  .tag.ok { color: var(--ok); border-color: #245b45; }
-  .tag.err { color: var(--err); border-color: #5a2a2a; }
-  .tag.warn { color: var(--warn); border-color: #5a4620; }
-  pre.log {
-    margin: 0; height: 260px; overflow: auto; background: #0b0d11; border: 1px solid var(--line);
-    border-radius: 8px; padding: 10px; font: 11.5px/1.55 Consolas, monospace; color: #b9c1cf;
-    white-space: pre-wrap; word-break: break-all; user-select: text;
+
+  .card-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
+
+  .card-title .card-icon {
+    width: 14px;
+    height: 14px;
+    color: var(--accent);
+  }
+
+  .card-title .card-icon svg { width: 100%; height: 100%; fill: currentColor; }
+
+  /* ── Dashboard Grid ── */
+  .dash-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 16px;
+  }
+
+  .stat-card {
+    background: var(--bg-elev);
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-lg);
+    padding: 18px 20px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .stat-card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 3px;
+    background: linear-gradient(90deg, var(--accent), #a855f7);
+    opacity: 0.6;
+  }
+
+  .stat-card.success::before { background: linear-gradient(90deg, var(--success), #86efac); }
+  .stat-card.warn::before    { background: linear-gradient(90deg, var(--warn), #fde68a); }
+  .stat-card.danger::before  { background: linear-gradient(90deg, var(--danger), #fca5a5); }
+
+  .stat-label {
+    font-size: 12px;
+    color: var(--text-mute);
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+
+  .stat-value {
+    font-size: 28px;
+    font-weight: 700;
+    color: var(--text);
+    margin-top: 6px;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.5px;
+  }
+
+  .stat-sub {
+    font-size: 11px;
+    color: var(--text-mute);
+    margin-top: 4px;
+  }
+
+  /* ── Info Grid ── */
+  .info-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 16px;
+    margin-top: 16px;
+  }
+
+  .kv-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--divider);
+  }
+  .kv-row:last-child { border-bottom: none; }
+
+  .kv-label {
+    color: var(--text-mute);
+    font-size: 12px;
+  }
+
+  .kv-value {
+    color: var(--text);
+    font-weight: 500;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    word-break: break-all;
+    max-width: 60%;
+  }
+
+  /* ── Tags ── */
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 10px;
+    border-radius: 20px;
+    font-size: 11px;
+    font-weight: 500;
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    background: var(--bg-surface);
+  }
+
+  .tag.success {
+    color: var(--success);
+    border-color: rgba(34, 197, 94, 0.3);
+    background: var(--success-soft);
+  }
+  .tag.warn {
+    color: var(--warn);
+    border-color: rgba(245, 158, 11, 0.3);
+    background: var(--warn-soft);
+  }
+  .tag.danger {
+    color: var(--danger);
+    border-color: rgba(239, 68, 68, 0.3);
+    background: var(--danger-soft);
+  }
+  .tag.info {
+    color: var(--info);
+    border-color: rgba(59, 130, 246, 0.3);
+    background: var(--info-soft);
+  }
+
+  /* ── Form Elements ── */
+  input[type=text], input[type=url], select {
+    font: inherit;
+    color: var(--text);
+    background: var(--bg-deep);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 8px 12px;
+    transition: all 0.15s ease;
+    outline: none;
+  }
+
+  input[type=text]:focus, input[type=url]:focus, select:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-glow);
+  }
+
+  input[type=text]:disabled, select:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  label.chk {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    color: var(--text);
+    font-size: 13px;
+  }
+
+  label.chk input[type=checkbox] {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+
+  .form-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .form-row:last-child { margin-bottom: 0; }
+
+  .form-label {
+    min-width: 100px;
+    color: var(--text-mute);
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .form-input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  /* ── Table ── */
+  .table-wrap {
+    background: var(--bg-elev);
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+  }
+
+  .table-toolbar {
+    display: flex;
+    gap: 12px;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--border-soft);
+    align-items: center;
+    flex-wrap: wrap;
+  }
+
+  .table-toolbar input { flex: 1; min-width: 200px; }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+
+  thead th {
+    text-align: left;
+    padding: 10px 14px;
+    color: var(--text-mute);
+    font-weight: 600;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border-soft);
+    position: sticky;
+    top: 0;
+  }
+
+  tbody td {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-soft);
+    color: var(--text);
+    vertical-align: top;
+  }
+
+  tbody tr:last-child td { border-bottom: none; }
+
+  tbody tr:hover { background: rgba(99, 102, 241, 0.05); }
+
+  .mono { font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace; font-size: 12px; }
+
+  /* ── Log Display ── */
+  .log-container {
+    background: var(--bg-deep);
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .log-pre {
+    margin: 0;
+    padding: 14px 16px;
+    font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    font-size: 11.5px;
+    line-height: 1.65;
+    color: #a8b2c4;
+    background: var(--bg-deep);
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+    user-select: text;
+    flex: 1;
+    min-height: 200px;
+    max-height: 400px;
+  }
+
+  /* ── Toast ── */
+  .toast-stack {
+    position: fixed;
+    right: 24px;
+    bottom: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 9999;
+  }
+
   .toast {
-    position: fixed; right: 18px; bottom: 18px; max-width: 420px;
-    background: var(--panel-2); border: 1px solid var(--line); border-left: 3px solid var(--accent);
-    border-radius: 8px; padding: 11px 14px; opacity: 0; transform: translateY(10px);
-    transition: .25s; pointer-events: none; font-size: 12.5px;
+    padding: 12px 16px;
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    box-shadow: var(--shadow-md);
+    font-size: 12.5px;
+    max-width: 380px;
+    animation: toast-in 0.3s ease;
+    color: var(--text);
   }
-  .toast.show { opacity: 1; transform: translateY(0); }
-  .toast.ok { border-left-color: var(--ok); }
-  .toast.err { border-left-color: var(--err); }
-  .hint { color: var(--dim); font-size: 12px; }
-  .sep { height: 1px; background: var(--line); margin: 14px 0; }
+
+  @keyframes toast-in {
+    from { opacity: 0; transform: translateX(20px); }
+    to   { opacity: 1; transform: translateX(0); }
+  }
+
+  .toast.success { border-left-color: var(--success); }
+  .toast.danger  { border-left-color: var(--danger); }
+  .toast.warn    { border-left-color: var(--warn); }
+
+  /* ── Divider ── */
+  .divider {
+    height: 1px;
+    background: var(--divider);
+    margin: 16px 0;
+  }
+
+  /* ── Hint ── */
+  .hint {
+    color: var(--text-mute);
+    font-size: 12px;
+    line-height: 1.6;
+  }
+
+  .hint b { color: var(--text-dim); font-weight: 600; }
+
+  /* ── Responsive ── */
+  @media (max-width: 1200px) {
+    .dash-grid { grid-template-columns: repeat(3, 1fr); }
+    .info-grid { grid-template-columns: 1fr; }
+  }
+
+  @media (max-width: 900px) {
+    .app { grid-template-columns: 1fr; }
+    .sidebar {
+      flex-direction: row;
+      padding: 10px 14px;
+      gap: 14px;
+      overflow-x: auto;
+    }
+    .nav {
+      flex-direction: row;
+      gap: 4px;
+      flex: none;
+    }
+    .nav-item { padding: 6px 10px; font-size: 12px; }
+    .nav-text { display: none; }
+    .dash-grid { grid-template-columns: repeat(2, 1fr); }
+  }
+
+  /* ── Diagnostics ── */
+  .check-list { display: flex; flex-direction: column; gap: 2px; }
+
+  .check-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-soft);
+  }
+
+  .check-icon {
+    width: 20px; height: 20px;
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px; font-weight: 700; flex-shrink: 0;
+  }
+  .check-icon.ok   { background: var(--success-soft); color: var(--success); }
+  .check-icon.fail { background: var(--danger-soft); color: var(--danger); }
+
+  .check-text { flex: 1; font-size: 13px; }
+  .check-detail { font-size: 11px; color: var(--text-mute); font-family: monospace; }
 </style>
 </head>
 <body>
-<header>
-  <span class="logo">CealProxy</span>
-  <span class="ver" id="ver"></span>
-  <span class="dot off" id="dot"></span>
-  <span class="hint" id="stateText">已停止</span>
-  <span class="spacer"></span>
-  <button id="btnStart" class="primary">启动代理</button>
-  <button id="btnStop" disabled>停止</button>
-</header>
-
-<nav>
-  <button class="active" data-page="dash">概览</button>
-  <button data-page="rules">规则</button>
-  <button data-page="logs">日志</button>
-  <button data-page="tools">诊断</button>
-  <button data-page="settings">设置</button>
-</nav>
-
-<main>
-  <!-- 概览 -->
-  <section class="page active" id="page-dash">
-    <div class="grid">
-      <div class="card">
-        <h3>代理地址</h3>
-        <div class="stat mono" id="proxyUrl" style="font-size:16px">—</div>
-        <div class="sep"></div>
-        <div class="kv"><span>监听</span><span class="mono" id="listen">—</span></div>
-        <div class="kv"><span>规则模式</span><span id="ruleMode">—</span></div>
-        <div class="kv"><span>空 SNI</span><span id="emptySni">—</span></div>
-        <div class="kv"><span>剥离端口</span><span id="mitmPorts">—</span></div>
-        <div class="kv"><span>DoH 降级</span><span class="mono" id="dohState" style="font-size:11px">—</span></div>
+<div class="app">
+  <!-- ═══ Sidebar ═══ -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-logo">C</div>
+      <div class="brand-text">
+        <span class="brand-name">CealProxy</span>
+        <span class="brand-ver" id="ver">v—</span>
       </div>
+    </div>
 
-      <div class="card">
-        <h3>根证书</h3>
-        <div class="row" style="margin-bottom:10px">
-          <span class="tag" id="caState">检查中</span>
+    <nav class="nav">
+      <div class="nav-item active" data-page="dash">
+        <span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg></span>
+        <span class="nav-text">概览</span>
+      </div>
+      <div class="nav-item" data-page="rules">
+        <span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg></span>
+        <span class="nav-text">规则</span>
+      </div>
+      <div class="nav-item" data-page="logs">
+        <span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/></svg></span>
+        <span class="nav-text">日志</span>
+      </div>
+      <div class="nav-item" data-page="tools">
+        <span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1 0-1.4z"/></svg></span>
+        <span class="nav-text">诊断</span>
+      </div>
+      <div class="nav-item" data-page="settings">
+        <span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.488.488 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94 0 .31.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg></span>
+        <span class="nav-text">设置</span>
+      </div>
+    </nav>
+  </aside>
+
+  <!-- ═══ Main ═══ -->
+  <main class="main">
+    <!-- Top Bar -->
+    <div class="topbar">
+      <div class="page-title" id="pageTitle">概览</div>
+      <div class="topbar-right">
+        <span class="status-pill">
+          <span class="status-dot" id="dot"></span>
+          <span id="stateText">已停止</span>
+        </span>
+        <button class="btn btn-primary" id="btnStart">启动代理</button>
+        <button class="btn" id="btnStop" disabled>停止</button>
+      </div>
+    </div>
+
+    <!-- Content -->
+    <div class="content">
+      <!-- ═══════ DASHBOARD ═══════ -->
+      <section class="page active" id="page-dash">
+        <!-- Stats Row -->
+        <div class="dash-grid">
+          <div class="stat-card">
+            <div class="stat-label">总连接</div>
+            <div class="stat-value" id="sConn">0</div>
+            <div class="stat-sub">累计</div>
+          </div>
+          <div class="stat-card success">
+            <div class="stat-label">TLS 剥离</div>
+            <div class="stat-value" id="sMitm">0</div>
+            <div class="stat-sub">MITM 隧道</div>
+          </div>
+          <div class="stat-card info">
+            <div class="stat-label">规则命中</div>
+            <div class="stat-value" id="sHit">0</div>
+            <div class="stat-sub">匹配规则</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">SNI 替换</div>
+            <div class="stat-value" id="sSni">0</div>
+            <div class="stat-sub">上游欺骗</div>
+          </div>
         </div>
-        <div class="kv"><span>有效期至</span><span id="caExpires">—</span></div>
-        <div class="kv"><span>路径</span><span class="mono" id="caPath" style="font-size:11px">—</span></div>
-        <div class="sep"></div>
-        <div class="row">
-          <button id="btnInstallCA">安装到信任库</button>
-          <button id="btnExportCA">导出证书</button>
+
+        <div class="info-grid">
+          <!-- Proxy Info -->
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">
+                <span class="card-icon"><svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg></span>
+                代理配置
+              </div>
+            </div>
+            <div class="kv-row"><span class="kv-label">代理地址</span><span class="kv-value mono" id="proxyUrl">—</span></div>
+            <div class="kv-row"><span class="kv-label">监听</span><span class="kv-value mono" id="listen">—</span></div>
+            <div class="kv-row"><span class="kv-label">规则模式</span><span class="kv-value" id="ruleMode">—</span></div>
+            <div class="kv-row"><span class="kv-label">空 SNI 策略</span><span class="kv-value" id="emptySni">—</span></div>
+            <div class="kv-row"><span class="kv-label">剥离端口</span><span class="kv-value" id="mitmPorts">—</span></div>
+            <div class="kv-row"><span class="kv-label">DoH 降级</span><span class="kv-value" id="dohState">—</span></div>
+          </div>
+
+          <!-- CA Info -->
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">
+                <span class="card-icon"><svg viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-1 6h2v2h-2V7zm0 4h2v6h-2v-6z"/></svg></span>
+                根证书
+              </div>
+              <span id="caState" class="tag">检查中</span>
+            </div>
+            <div class="kv-row"><span class="kv-label">有效期至</span><span class="kv-value mono" id="caExpires">—</span></div>
+            <div class="kv-row"><span class="kv-label">存储路径</span><span class="kv-value mono" id="caPath">—</span></div>
+            <div class="divider"></div>
+            <div class="btn-group">
+              <button class="btn btn-primary btn-sm" id="btnInstallCA">安装到信任库</button>
+              <button class="btn btn-sm" id="btnExportCA">导出证书</button>
+            </div>
+          </div>
+
+          <!-- Rules Info -->
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">
+                <span class="card-icon"><svg viewBox="0 0 24 24"><path d="M20.5 11H19V7c0-1.1-.9-2-2-2h-4V3.5C13 2.12 11.88 1 10.5 1S8 2.12 8 3.5V5H4c-1.1 0-1.99.9-1.99 2v3.8H3.5c1.49 0 2.7 1.21 2.7 2.7s-1.21 2.7-2.7 2.7H2V20c0 1.1.9 2 2 2h3.8v-1.5c0-1.49 1.21-2.7 2.7-2.7 1.49 0 2.7 1.21 2.7 2.7V22H17c1.1 0 2-.9 2-2v-4h1.5c1.38 0 2.5-1.12 2.5-2.5S21.88 11 20.5 11z"/></svg></span>
+                规则库
+              </div>
+            </div>
+            <div class="stat-value" id="ruleCount" style="font-size:32px">—</div>
+            <div class="hint" id="ruleSource" style="word-break:break-all;margin-top:6px">—</div>
+            <div class="divider"></div>
+            <button class="btn btn-sm" id="btnUpdateRules">立即更新规则</button>
+          </div>
+
+          <!-- System Proxy -->
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">
+                <span class="card-icon"><svg viewBox="0 0 24 24"><path d="M19 12h-1v-2h-2v2h-2v2h2v2h2v-2h1v-2zM6 11c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm6 0c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm6-6h-1V3h-2v2h-2v2h2v2h2V7h1V5zM6 13c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3zm6 0c-.28 0-.5.22-.5.5s.22.5.5.5.5.22.5.5-.22.5-.5.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5c0 .28-.22.5-.5.5s-.5-.22-.5-.5.22-.5.5-.5z"/></svg></span>
+                系统代理
+              </div>
+            </div>
+            <div class="kv-row"><span class="kv-label">状态</span><span class="kv-value" id="sysProxyState">—</span></div>
+            <div class="divider"></div>
+            <label class="chk"><input type="checkbox" id="chkSysProxy"> 随代理启用（退出时还原）</label>
+          </div>
         </div>
-      </div>
 
-      <div class="card">
-        <h3>规则库</h3>
-        <div class="stat" id="ruleCount">—</div>
-        <div class="hint" id="ruleSource" style="margin-top:6px;font-size:11px;word-break:break-all">—</div>
-        <div class="sep"></div>
-        <button id="btnUpdateRules">立即更新规则</button>
-      </div>
+        <!-- Mini Log -->
+        <div class="card" style="margin-top:16px">
+          <div class="card-header">
+            <div class="card-title">
+              <span class="card-icon"><svg viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-1.99.9-1.99 2L2 22l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-7 12h-2v-2h2v2zm0-4h-2V6h2v4z"/></svg></span>
+              实时日志
+            </div>
+          </div>
+          <div class="log-pre" id="logBox" style="max-height:220px">（暂无日志）</div>
+        </div>
+      </section>
 
-      <div class="card">
-        <h3>系统代理</h3>
-        <div class="kv"><span>状态</span><span id="sysProxyState">—</span></div>
-        <div class="sep"></div>
-        <label class="chk"><input type="checkbox" id="chkSysProxy"> 随代理启用（退出时还原）</label>
-      </div>
+      <!-- ═══════ RULES ═══════ -->
+      <section class="page" id="page-rules">
+        <div class="table-wrap">
+          <div class="table-toolbar">
+            <input type="text" id="ruleFilter" placeholder="按域名 / IP / SNI 过滤…">
+            <button class="btn btn-sm" id="btnReloadRules">刷新列表</button>
+            <span class="hint" id="ruleTableInfo"></span>
+          </div>
+          <div style="max-height:calc(100vh - 280px); overflow:auto">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:60px">#</th>
+                  <th>域名匹配</th>
+                  <th style="width:200px">SNI</th>
+                  <th style="width:220px">目标</th>
+                </tr>
+              </thead>
+              <tbody id="ruleBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ═══════ LOGS ═══════ -->
+      <section class="page" id="page-logs">
+        <div class="card">
+          <div class="btn-group" style="margin-bottom:12px">
+            <select id="logLevel" title="运行时日志级别">
+              <option value="debug">debug — 最详细</option>
+              <option value="info">info — 默认</option>
+              <option value="warn">warn — 只看异常</option>
+              <option value="error">error — 只看错误</option>
+            </select>
+            <select id="logFilterLevel" title="只显示该级别及以上">
+              <option value="">全部级别</option>
+              <option value="DBG">debug 及以上</option>
+              <option value="INF">info 及以上</option>
+              <option value="WRN">warn 及以上</option>
+              <option value="ERR">仅 error</option>
+            </select>
+            <input type="text" id="logSearch" placeholder="搜索 host / id / SNI…" style="flex:1;min-width:200px">
+            <button class="btn btn-sm" id="btnLogPause">暂停</button>
+            <button class="btn btn-sm" id="btnLogClear">清空显示</button>
+            <button class="btn btn-sm" id="btnLogExport">导出</button>
+          </div>
+          <div class="hint" id="logMeta" style="margin-bottom:10px">—</div>
+          <div class="log-container">
+            <pre class="log-pre" id="logPageBox" style="max-height:calc(100vh - 340px)">(启动代理或复现请求后出现日志…)</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- ═══════ DIAGNOSTICS ═══════ -->
+      <section class="page" id="page-tools">
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">
+              <span class="card-icon"><svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27c1.2-1.41 1.96-3.21 1.96-5.23 0-4.97-4.03-9-9-9s-9 4.03-9 9 4.03 9 9 9c2.02 0 3.82-.76 5.23-1.96l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6.5 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg></span>
+              域名匹配测试
+            </div>
+          </div>
+          <div class="btn-group" style="margin-bottom:14px">
+            <input type="text" id="matchHost" placeholder="例如 www.google.com" style="flex:1">
+            <button class="btn btn-primary btn-sm" id="btnMatch">查看规则</button>
+            <button class="btn btn-sm" id="btnProbe">实际连通性</button>
+          </div>
+          <div id="matchResult" class="hint">输入域名后点击按钮查看匹配结果。</div>
+        </div>
+
+        <div class="card" style="margin-top:16px">
+          <div class="card-header">
+            <div class="card-title">
+              <span class="card-icon"><svg viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-2 16l-4-4 1.41-1.41L10 14.17l6.59-6.59L18 9l-8 8z"/></svg></span>
+              系统自检
+            </div>
+            <button class="btn btn-sm" id="btnCheck">运行自检</button>
+          </div>
+          <div id="checkResult" class="check-list"></div>
+        </div>
+      </section>
+
+      <!-- ═══════ SETTINGS ═══════ -->
+      <section class="page" id="page-settings">
+        <div class="card">
+          <div class="card-title">
+            <span class="card-icon"><svg viewBox="0 0 24 24"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg></span>
+            运行参数
+          </div>
+          <div style="height:12px"></div>
+          <div class="form-row">
+            <label class="form-label">监听地址</label>
+            <input type="text" id="setListen" class="form-input" placeholder="127.0.0.1:8899">
+          </div>
+          <div class="form-row">
+            <label class="form-label">规则模式</label>
+            <select id="setRuleMode" class="form-input">
+              <option value="browser">browser — 浏览器伪造（推荐）</option>
+              <option value="global">global — 仅 DNS 重定向</option>
+              <option value="all">all — 无视 #/$ 标记</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label class="form-label">空 SNI 策略</label>
+            <select id="setEmptySni" class="form-input">
+              <option value="keep">keep — 保留原域名</option>
+              <option value="random">random — 随机生成</option>
+              <option value="strip">strip — 移除 SNI</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label class="form-label">DNS 回退</label>
+            <label class="chk"><input type="checkbox" id="setFallback"> 规则 IP 不可达时回退真实 DNS</label>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:16px">
+          <div class="card-title">
+            <span class="card-icon"><svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg></span>
+            DoH 静态降级
+          </div>
+          <div style="height:12px"></div>
+          <div class="form-row">
+            <label class="form-label">启用 DoH</label>
+            <label class="chk"><input type="checkbox" id="setDoHOn"> 规则 IP 为空 / 系统 DNS 失败时使用</label>
+          </div>
+          <div class="form-row">
+            <label class="form-label">DoH 服务器</label>
+            <select id="setDoHPreset" style="min-width:220px">
+              <option value="custom">自定义…</option>
+            </select>
+            <input type="url" id="setDoHURL" class="mono form-input" placeholder="https://1.0.0.1/dns-query">
+          </div>
+          <div class="hint" style="margin-bottom:14px">
+            静态降级：规则 IP 留空时，改用上面的 DoH 服务器解析规则域名（主端点不可用自动尝试备选）。
+          </div>
+          <div class="btn-group">
+            <button class="btn btn-primary" id="btnApply">保存并重启代理</button>
+            <button class="btn" id="btnTestDoH">测试 DoH</button>
+            <span class="hint" style="align-self:center">设置会写入 ceal-config.json</span>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:16px">
+          <div class="card-title">
+            <span class="card-icon"><svg viewBox="0 0 24 24"><path d="M20 6h-8l-2-2H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2z"/></svg></span>
+            数据目录
+          </div>
+          <div style="height:12px"></div>
+          <div class="kv-row"><span class="kv-label">位置</span><span class="kv-value mono" id="dataDir">—</span></div>
+          <div class="hint" style="margin-top:8px">根证书与规则缓存在这里。拷走整个目录即可在另一台机器复用同一张根证书。</div>
+        </div>
+      </section>
     </div>
+  </main>
+</div>
 
-    <div class="grid" style="margin-top:12px">
-      <div class="card"><h3>连接</h3><div class="stat" id="sConn">0</div></div>
-      <div class="card"><h3>TLS 剥离</h3><div class="stat" id="sMitm">0</div></div>
-      <div class="card"><h3>规则命中</h3><div class="stat" id="sHit">0</div></div>
-      <div class="card"><h3>SNI 替换</h3><div class="stat" id="sSni">0</div></div>
-      <div class="card"><h3>上游失败</h3><div class="stat" id="sErr">0</div></div>
-    </div>
-
-    <div class="card" style="margin-top:12px">
-      <h3>运行日志</h3>
-      <pre class="log" id="logBox">（暂无日志）</pre>
-    </div>
-  </section>
-
-  <!-- 规则 -->
-  <section class="page" id="page-rules">
-    <div class="row" style="margin-bottom:12px">
-      <input type="text" id="ruleFilter" placeholder="按域名 / IP / SNI 过滤…" style="flex:1;min-width:240px">
-      <button id="btnReloadRules">刷新列表</button>
-      <span class="hint" id="ruleTableInfo"></span>
-    </div>
-    <div class="card" style="padding:0;max-height:calc(100vh - 210px);overflow:auto">
-      <table>
-        <thead><tr><th style="width:52px">#</th><th>域名匹配</th><th style="width:200px">SNI</th><th style="width:230px">目标</th></tr></thead>
-        <tbody id="ruleBody"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <!-- 日志 -->
-  <section class="page" id="page-logs">
-    <div class="card" style="margin-bottom:12px">
-      <div class="row">
-        <select id="logLevel" title="日志级别（立即生效）">
-          <option value="debug">debug — 最详细</option>
-          <option value="info">info — 默认</option>
-          <option value="warn">warn — 只看异常</option>
-          <option value="error">error — 只看错误</option>
-        </select>
-        <select id="logFilterLevel" title="只显示该级别及以上">
-          <option value="">全部级别</option>
-          <option value="DBG">debug 及以上</option>
-          <option value="INF">info 及以上</option>
-          <option value="WRN">warn 及以上</option>
-          <option value="ERR">仅 error</option>
-        </select>
-        <input type="text" id="logSearch" placeholder="搜索 host / id / SNI / 错误…" style="flex:1;min-width:200px">
-        <button id="btnLogPause">暂停</button>
-        <button id="btnLogClear">清空显示</button>
-        <button id="btnLogExport">导出</button>
-      </div>
-      <div class="hint" id="logMeta" style="margin-top:8px">—</div>
-    </div>
-
-    <div class="card" style="padding:0;overflow:hidden">
-      <pre class="log" id="logPageBox" style="height:calc(100vh - 300px);border:none;border-radius:0;margin:0">（暂无日志）</pre>
-    </div>
-
-    <div class="card" style="margin-top:12px">
-      <h3>调试提示</h3>
-      <div class="hint">
-        排查某个站点时：把级别切到 <b>debug</b>，在搜索框输入域名，然后复现问题。
-        关注这几行：<span class="mono">CONNECT 建立隧道</span> →
-        <span class="mono">规则决定上游参数</span> →
-        <span class="mono">尝试连接上游</span> →
-        <span class="mono">上游 TLS 握手完成</span> →
-        <span class="mono">请求完成</span>（含状态码、字节数、耗时、上游 IP）。
-        同一次请求的所有行都带同一个 <span class="mono">id=</span>。
-      </div>
-    </div>
-  </section>
-
-  <!-- 诊断 -->
-  <section class="page" id="page-tools">
-    <div class="card">
-      <h3>域名匹配测试</h3>
-      <div class="row">
-        <input type="text" id="matchHost" placeholder="例如 www.google.com" style="flex:1">
-        <button id="btnMatch">查看规则</button>
-        <button id="btnProbe">实际连通性</button>
-      </div>
-      <div id="matchResult" class="hint" style="margin-top:10px">—</div>
-    </div>
-
-    <div class="card" style="margin-top:12px">
-      <h3>自检</h3>
-      <div class="row"><button id="btnCheck">运行自检</button></div>
-      <div id="checkResult" style="margin-top:10px"></div>
-    </div>
-  </section>
-
-  <!-- 设置 -->
-  <section class="page" id="page-settings">
-    <div class="card">
-      <h3>运行参数</h3>
-      <div class="row" style="margin-bottom:10px">
-        <label class="hint" style="width:100px">监听地址</label>
-        <input type="text" id="setListen" style="flex:1">
-      </div>
-      <div class="row" style="margin-bottom:10px">
-        <label class="hint" style="width:100px">规则模式</label>
-        <select id="setRuleMode">
-          <option value="browser">browser — 浏览器伪造（推荐）</option>
-          <option value="global">global — 仅 DNS 重定向</option>
-          <option value="all">all — 无视 #/$ 标记</option>
-        </select>
-      </div>
-      <div class="row" style="margin-bottom:10px">
-        <label class="hint" style="width:100px">空 SNI 策略</label>
-        <select id="setEmptySni">
-          <option value="keep">keep — 保留原域名</option>
-          <option value="random">random — 随机生成</option>
-          <option value="strip">strip — 移除 SNI</option>
-        </select>
-      </div>
-      <div class="row" style="margin-bottom:12px">
-        <label class="hint" style="width:100px">回退</label>
-        <label class="chk"><input type="checkbox" id="setFallback"> 规则 IP 不可达时回退真实 DNS</label>
-      </div>
-      <div class="sep"></div>
-      <h3 style="margin:0 0 10px;font-size:12px;font-weight:600;color:var(--dim);letter-spacing:.5px;text-transform:uppercase">DoH 静态降级</h3>
-      <div class="row" style="margin-bottom:10px">
-        <label class="hint" style="width:100px">DoH 降级</label>
-        <label class="chk"><input type="checkbox" id="setDoHOn"> 启用（规则 IP 为空 / 系统 DNS 失败时使用）</label>
-      </div>
-      <div class="row" style="margin-bottom:10px">
-        <label class="hint" style="width:100px">DoH 服务器</label>
-        <select id="setDoHPreset" style="min-width:280px">
-          <option value="custom">自定义…</option>
-        </select>
-        <input type="text" id="setDoHURL" class="mono" placeholder="https://1.0.0.1/dns-query" style="flex:1;min-width:220px">
-      </div>
-      <div class="hint" style="margin-bottom:12px">
-        静态降级：规则的 IP 留空时，改用上面的 DoH 服务器解析规则域名（主端点不可用自动尝试备选 223.5.5.5 / 1.1.1.1）。
-        系统 DNS 解析失败时也会自动走 DoH。关闭后完全走系统 DNS。
-      </div>
-      <div class="row">
-        <button class="primary" id="btnApply">保存并重启代理</button>
-        <button id="btnTestDoH">测试 DoH</button>
-        <span class="hint">修改监听地址或模式需要重启才能生效；设置会写入 ceal-config.json</span>
-      </div>
-    </div>
-
-    <div class="card" style="margin-top:12px">
-      <h3>数据目录</h3>
-      <div class="kv"><span>位置</span><span class="mono" id="dataDir" style="font-size:11px">—</span></div>
-      <div class="hint" style="margin-top:8px">
-        根证书与规则缓存在这里。拷走整个目录即可在另一台机器复用同一张根证书。
-      </div>
-    </div>
-  </section>
-</main>
-
-<div class="toast" id="toast"></div>
+<div class="toast-stack" id="toastStack"></div>
 
 <script>
+/* ═══════════════════════════════════════════════════
+   CealProxy 2.0 — Frontend Logic
+   ═══════════════════════════════════════════════════ */
+
 const $ = id => document.getElementById(id);
+const PAGES = { dash: '概览', rules: '规则', logs: '日志', tools: '诊断', settings: '设置' };
 let status = null;
 let timer = null;
 let logPaused = false;
-let logShown = [];      // entries currently rendered
-let logMax = 800;       // cap on rendered lines
+let logShown = [];
+let logMax = 800;
 
-// DoH endpoint presets offered in the settings page.
 const DOH_PRESETS = [
-  { url: 'https://1.0.0.1/dns-query',  name: 'Cloudflare 1.0.0.1（默认）' },
+  { url: 'https://1.0.0.1/dns-query',   name: 'Cloudflare 1.0.0.1' },
   { url: 'https://223.5.5.5/dns-query', name: '阿里 AliDNS 223.5.5.5' },
-  { url: 'https://1.1.1.1/dns-query',  name: 'Cloudflare 1.1.1.1' },
-  { url: 'https://dns.google/dns-query', name: 'Google dns.google' },
+  { url: 'https://1.1.1.1/dns-query',   name: 'Cloudflare 1.1.1.1' },
+  { url: 'https://dns.google/dns-query', name: 'Google Public DNS' },
 ];
 
-// ---------------------------------------------------------------- bridge
-// Two transports share one call() surface:
-//   1. WebView2 bindings: the Go host registers fn_* as global JS functions
-//      that return JSON strings.
-//   2. HTTP API: /api/<command> (used when the page runs in a normal browser).
+// ── Bridge ──
 const useHTTP = !(typeof window.fn_status === 'function');
 
 const api = {
@@ -370,12 +1067,6 @@ async function httpGet(cmd, params) {
   return res.json();
 }
 
-// call() abstracts both transports and always returns a plain object.
-//
-// WebView2 bindings created by go-webview2 are ASYNC: the injected JS returns a
-// Promise that resolves with the Go return value. Treating that as a JSON string
-// (the earlier bug) throws on the first call and the UI dies immediately, so both
-// transports are awaited here and normalised to an object.
 async function call(name, ...args) {
   const key = name.replace(/^fn_/, '');
   try {
@@ -385,7 +1076,7 @@ async function call(name, ...args) {
     }
     const fn = window[name];
     if (typeof fn !== 'function') return { ok: false, error: 'bridge 未就绪: ' + name };
-    const raw = await fn(...args);          // Promise from the RPC layer
+    const raw = await fn(...args);
     if (raw === undefined || raw === null) return {};
     return typeof raw === 'string' ? JSON.parse(raw) : raw;
   } catch (e) {
@@ -393,26 +1084,40 @@ async function call(name, ...args) {
   }
 }
 
+// ── Toast ──
 function toast(msg, kind = '') {
-  const el = $('toast');
+  const stack = $('toastStack');
+  const el = document.createElement('div');
+  el.className = 'toast ' + kind;
   el.textContent = msg;
-  el.className = 'toast show ' + kind;
-  clearTimeout(toast._t);
-  toast._t = setTimeout(() => { el.className = 'toast ' + kind; }, 3200);
+  stack.appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateX(20px)'; }, 2800);
+  setTimeout(() => el.remove(), 3100);
 }
 
+// ── Helpers ──
 function fmt(n) { return (n ?? 0).toLocaleString('en-US'); }
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function debounce(fn, ms) {
+  let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+}
 
-// ---------------------------------------------------------------- render
+// ── Render ──
 function render(st) {
   if (!st) return;
   status = st;
-  $('ver').textContent = 'v' + (st.version || '');
-  $('dot').className = 'dot ' + (st.running ? 'on' : 'off');
-  $('stateText').textContent = st.running ? '运行中' : '已停止';
-  $('btnStart').disabled = !!st.running;
-  $('btnStop').disabled = !st.running;
 
+  $('ver').textContent = 'v' + (st.version || '');
+  const running = !!st.running;
+
+  // Status pill
+  $('dot').className = 'status-dot ' + (running ? 'running' : 'stopped');
+  $('stateText').textContent = running ? '运行中' : '已停止';
+  $('btnStart').disabled = running;
+  $('btnStop').disabled = !running;
+
+  // Proxy info
   $('proxyUrl').textContent = st.proxy_url || ('http://' + (st.listen || ''));
   $('listen').textContent = st.listen || '—';
   $('ruleMode').textContent = st.rule_mode || '—';
@@ -420,44 +1125,50 @@ function render(st) {
   $('mitmPorts').textContent = (st.mitm_ports && st.mitm_ports.length) ? st.mitm_ports.join(', ') : '已禁用';
   const dohEl = $('dohState');
   if (st.doh_on) {
-    dohEl.textContent = '开启 · ' + (st.doh_endpoint || '');
-    dohEl.style.color = 'var(--ok)';
+    dohEl.textContent = '开启';
+    dohEl.style.color = 'var(--success)';
   } else {
     dohEl.textContent = '已关闭';
-    dohEl.style.color = 'var(--dim)';
+    dohEl.style.color = 'var(--text-mute)';
   }
 
+  // CA
   const trusted = !!st.ca_trusted;
   const caTag = $('caState');
-  caTag.textContent = trusted ? '已信任' : (st.running ? '未安装' : '未就绪');
-  caTag.className = 'tag ' + (trusted ? 'ok' : (st.running ? 'warn' : ''));
+  if (trusted) { caTag.textContent = '✓ 已信任'; caTag.className = 'tag success'; }
+  else if (running) { caTag.textContent = '⚠ 未安装'; caTag.className = 'tag warn'; }
+  else { caTag.textContent = '— 未就绪'; caTag.className = 'tag'; }
   $('caExpires').textContent = st.ca_expires || '—';
   $('caPath').textContent = st.ca_path || '—';
-  $('btnInstallCA').disabled = !st.running || trusted;
+  $('btnInstallCA').disabled = !running || trusted;
 
+  // Rules
   $('ruleCount').textContent = st.rule_count ? fmt(st.rule_count) + ' 条' : '—';
   $('ruleSource').textContent = st.rule_source || '';
   $('dataDir').textContent = st.data_dir || '—';
 
+  // System proxy
   $('sysProxyState').textContent = !st.sysproxy_supported ? '不支持'
-      : (st.sysproxy_enabled ? '已指向本机' : '未启用');
+      : (st.sysproxy_enabled ? '✓ 已指向本机' : '未启用');
   $('chkSysProxy').checked = !!st.sysproxy_enabled;
-  $('chkSysProxy').disabled = !st.running;
+  $('chkSysProxy').disabled = !running;
 
+  // Stats
   $('sConn').textContent = fmt(st.stats?.conn_total);
   $('sMitm').textContent = fmt(st.stats?.mitm_total);
   $('sHit').textContent = fmt(st.stats?.rule_hit);
   $('sSni').textContent = fmt(st.stats?.sni_replaced);
-  $('sErr').textContent = fmt(st.stats?.up_errors);
 
+  // Mini log
   if (st.log && st.log.length) {
     const box = $('logBox');
     const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 24;
     box.textContent = st.log.join('\n');
     if (atBottom) box.scrollTop = box.scrollHeight;
   }
-  if (st.last_error) toast(st.last_error, 'err');
+  if (st.last_error) toast(st.last_error, 'danger');
 
+  // Settings
   if (document.activeElement !== $('setListen')) $('setListen').value = st.listen || '';
   $('setRuleMode').value = st.rule_mode || 'browser';
   $('setEmptySni').value = st.empty_sni || 'keep';
@@ -465,13 +1176,11 @@ function render(st) {
   renderDoHSettings(st);
 }
 
-// renderDoHSettings syncs the DoH controls with the current status without
-// fighting the user's typing (custom URLs are kept as-is).
 function renderDoHSettings(st) {
   $('setDoHOn').checked = !!st.doh_on;
   const sel = $('setDoHPreset');
   const cur = st.doh_on ? (st.doh_endpoint || '') : (st.doh_url === 'none' ? '' : (st.doh_url || ''));
-  if (document.activeElement === $('setDoHURL')) return; // user is editing
+  if (document.activeElement === $('setDoHURL')) return;
   const preset = DOH_PRESETS.find(p => p.url === cur);
   if (preset) {
     sel.value = preset.url;
@@ -490,11 +1199,24 @@ async function refresh() {
   render(r);
 }
 
-// ---------------------------------------------------------------- actions
+// ── Nav ──
+document.querySelectorAll('.nav-item').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b === btn));
+    document.querySelectorAll('.page').forEach(p =>
+      p.classList.toggle('active', p.id === 'page-' + btn.dataset.page));
+    $('pageTitle').textContent = PAGES[btn.dataset.page] || '';
+    if (btn.dataset.page === 'rules' && !$('ruleBody').children.length) loadRules();
+    if (btn.dataset.page === 'logs') loadLogs(true);
+  });
+});
+
+// ── Actions ──
 function withBusy(btn, fn) {
   return async () => {
     const label = btn.textContent;
     btn.disabled = true;
+    const origColor = btn.classList.contains('btn-primary');
     btn.textContent = '处理中…';
     try { await fn(); } finally { btn.disabled = false; btn.textContent = label; }
   };
@@ -502,38 +1224,43 @@ function withBusy(btn, fn) {
 
 $('btnStart').onclick = withBusy($('btnStart'), async () => {
   const r = await call('fn_start');
-  if (r.ok) { render(r.status); toast('代理已启动', 'ok'); } else toast(r.error, 'err');
+  if (r.ok) { render(r.status); toast('✓ 代理已启动', 'success'); }
+  else toast(r.error, 'danger');
 });
 
 $('btnStop').onclick = async () => {
   const r = await call('fn_stop');
-  if (r.ok) { render(r.status); toast('代理已停止', 'ok'); } else toast(r.error, 'err');
+  if (r.ok) { render(r.status); toast('代理已停止'); }
+  else toast(r.error, 'danger');
 };
 
 $('btnInstallCA').onclick = withBusy($('btnInstallCA'), async () => {
   const r = await call('fn_install_ca');
-  if (r.ok) { render(r.status); toast('根证书已安装到信任库', 'ok'); }
-  else toast(r.error, 'err');
+  if (r.ok) { render(r.status); toast('✓ 根证书已安装', 'success'); }
+  else toast(r.error, 'danger');
 });
 
 $('btnExportCA').onclick = async () => {
   const r = await call('fn_export_ca');
-  if (r.ok) toast('已导出:\n' + (r.status?.paths || ''), 'ok');
-  else toast(r.error, 'err');
+  if (r.ok) toast('✓ 已导出:\n' + (r.status?.paths || ''), 'success');
+  else toast(r.error, 'danger');
 };
 
 $('btnUpdateRules').onclick = withBusy($('btnUpdateRules'), async () => {
   const r = await call('fn_update_rules');
-  if (r.ok) { render(r.status); toast('规则已更新为 ' + r.status.rule_count + ' 条', 'ok'); }
-  else toast(r.error, 'err');
+  if (r.ok) { render(r.status); toast('✓ 规则已更新: ' + r.status.rule_count + ' 条', 'success'); }
+  else toast(r.error, 'danger');
 });
 
 $('chkSysProxy').onchange = async e => {
   const r = await call('fn_set_sysproxy', e.target.checked);
-  if (r.ok) { render(r.status); toast(e.target.checked ? '系统代理已指向本机' : '系统代理已关闭', 'ok'); }
-  else { toast(r.error, 'err'); refresh(); }
+  if (r.ok) {
+    render(r.status);
+    toast(e.target.checked ? '✓ 系统代理已指向本机' : '系统代理已关闭', 'success');
+  } else { toast(r.error, 'danger'); refresh(); }
 };
 
+// Rules page
 $('btnReloadRules').onclick = () => loadRules();
 $('ruleFilter').oninput = debounce(() => loadRules(), 220);
 
@@ -541,60 +1268,62 @@ async function loadRules() {
   const rows = (await call('fn_list_rules', $('ruleFilter').value.trim())) || [];
   const body = $('ruleBody');
   if (!rows.length) {
-    body.innerHTML = '<tr><td colspan="4" class="hint" style="padding:18px">没有匹配的规则</td></tr>';
+    body.innerHTML = '<tr><td colspan="4" style="padding:24px;color:var(--text-mute);text-align:center">没有匹配的规则</td></tr>';
     $('ruleTableInfo').textContent = '0 条';
     return;
   }
   $('ruleTableInfo').textContent = rows.length + ' 条';
   body.innerHTML = rows.map(r => `<tr>
-      <td class="mono">${r.index}</td>
-      <td class="mono">${esc(r.pattern)}</td>
-      <td class="mono">${esc(r.sni)}</td>
-      <td class="mono">${esc(r.target)}</td>
-    </tr>`).join('');
+    <td class="mono">${r.index}</td>
+    <td class="mono">${esc(r.pattern)}</td>
+    <td class="mono">${esc(r.sni)}</td>
+    <td class="mono">${esc(r.target)}</td>
+  </tr>`).join('');
 }
 
+// Diagnostics
 $('btnMatch').onclick = withBusy($('btnMatch'), async () => {
   const host = $('matchHost').value.trim();
-  if (!host) return toast('请输入域名', 'err');
+  if (!host) return toast('请输入域名', 'warn');
   const r = await call('fn_match', host);
   $('matchResult').innerHTML = `
-    <div class="kv"><span>浏览器模式</span><span class="mono">${esc(r.browser)}</span></div>
-    <div class="kv"><span>全局模式</span><span class="mono">${esc(r.global)}</span></div>`;
+    <div class="kv-row"><span class="kv-label">浏览器模式</span><span class="kv-value mono">${esc(r.browser)}</span></div>
+    <div class="kv-row"><span class="kv-label">全局模式</span><span class="kv-value mono">${esc(r.global)}</span></div>`;
 });
 
 $('btnProbe').onclick = withBusy($('btnProbe'), async () => {
   const host = $('matchHost').value.trim();
-  if (!host) return toast('请输入域名', 'err');
+  if (!host) return toast('请输入域名', 'warn');
   const r = await call('fn_probe', host);
-  const text = r.result || r.error || '无结果';
-  toast(text, text.startsWith('HTTP') ? 'ok' : 'err');
+  toast(r.result || r.error || '无结果', (r.result || '').startsWith('HTTP 2') ? 'success' : 'danger');
 });
 
 $('btnCheck').onclick = withBusy($('btnCheck'), async () => {
   const rows = (await call('fn_check')) || [];
-  $('checkResult').innerHTML = rows.map(r => `<div class="kv">
-      <span>${r.ok ? '✓' : '✗'} ${esc(r.item)}</span>
-      <span class="mono" style="font-size:11px">${esc(r.detail)}</span>
+  $('checkResult').innerHTML = rows.map(r => `
+    <div class="check-item">
+      <span class="check-icon ${r.ok ? 'ok' : 'fail'}">${r.ok ? '✓' : '✗'}</span>
+      <span class="check-text">${esc(r.item)}</span>
+      <span class="check-detail">${esc(r.detail)}</span>
     </div>`).join('');
 });
 
+// Settings
 $('btnApply').onclick = withBusy($('btnApply'), async () => {
   const dohOn = $('setDoHOn').checked;
   const dohURL = dohOn ? $('setDoHURL').value.trim() : 'none';
   const r = await call('fn_apply', $('setListen').value.trim(), $('setRuleMode').value,
                  $('setEmptySni').value, $('setFallback').checked, dohURL);
-  if (r.ok) { render(r.status); toast('设置已应用并写入 ceal-config.json', 'ok'); }
-  else toast(r.error, 'err');
+  if (r.ok) { render(r.status); toast('✓ 设置已应用并写入配置', 'success'); }
+  else toast(r.error, 'danger');
 });
 
-// --- DoH settings page wiring -------------------------------------------
+// DoH wiring
 (function initDoHPresets() {
   const sel = $('setDoHPreset');
   for (const p of DOH_PRESETS) {
     const o = document.createElement('option');
-    o.value = p.url;
-    o.textContent = p.name;
+    o.value = p.url; o.textContent = p.name;
     sel.appendChild(o);
   }
   sel.value = DOH_PRESETS[0].url;
@@ -612,23 +1341,20 @@ $('btnApply').onclick = withBusy($('btnApply'), async () => {
 })();
 
 $('btnTestDoH').onclick = withBusy($('btnTestDoH'), async () => {
-  if (!$('setDoHOn').checked) return toast('DoH 降级未开启', 'err');
+  if (!$('setDoHOn').checked) return toast('DoH 降级未开启', 'warn');
   const url = $('setDoHURL').value.trim();
-  if (!/^https:\/\/.+/i.test(url)) return toast('DoH 地址必须以 https:// 开头', 'err');
+  if (!/^https:\/\/.+/i.test(url)) return toast('DoH 地址必须以 https:// 开头', 'warn');
   const r = await call('fn_test_doh', url);
-  if (r.ok) toast('DoH 正常：' + (r.result || ''), 'ok');
-  else toast(r.error || r.result || 'DoH 测试失败', 'err');
+  if (r.ok) toast('✓ DoH 正常: ' + (r.result || ''), 'success');
+  else toast(r.error || r.result || 'DoH 测试失败', 'danger');
 });
 
-// ---------------------------------------------------------------- logs page
+// ── Logs Page ──
 async function loadLogs(reset) {
   if (logPaused) return;
   const after = reset ? 0 : (logShown.length ? logShown[logShown.length - 1].seq : 0);
   const page = await call('fn_logs',
-    after,
-    $('logFilterLevel').value,
-    $('logSearch').value.trim(),
-    logMax);
+    after, $('logFilterLevel').value, $('logSearch').value.trim(), logMax);
   if (!page || page.error) return;
 
   if (reset) logShown = [];
@@ -644,7 +1370,7 @@ async function loadLogs(reset) {
 function renderLogs(page) {
   const box = $('logPageBox');
   if (!logShown.length) {
-    box.textContent = '（暂无日志，启动代理或复现一次请求后出现）';
+    box.textContent = '(启动代理或复现请求后出现日志…)';
   } else {
     const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 40;
     box.textContent = logShown.map(e => e.line).join('\n');
@@ -665,8 +1391,8 @@ function renderLogs(page) {
 
 $('logLevel').onchange = async e => {
   const r = await call('fn_set_log_level', e.target.value);
-  if (r.error) toast(r.error, 'err');
-  else toast('日志级别已切换为 ' + e.target.value, 'ok');
+  if (r.error) toast(r.error, 'danger');
+  else toast('✓ 日志级别已切换为 ' + e.target.value, 'success');
 };
 
 $('logFilterLevel').onchange = () => loadLogs(true);
@@ -675,45 +1401,25 @@ $('logSearch').oninput = debounce(() => loadLogs(true), 260);
 $('btnLogPause').onclick = () => {
   logPaused = !logPaused;
   $('btnLogPause').textContent = logPaused ? '继续' : '暂停';
-  $('btnLogPause').classList.toggle('primary', logPaused);
+  $('btnLogPause').classList.toggle('btn-primary', logPaused);
   if (!logPaused) loadLogs(false);
 };
 
 $('btnLogClear').onclick = async () => {
   const r = await call('fn_clear_logs');
-  if (r.error) return toast(r.error, 'err');
+  if (r.error) return toast(r.error, 'danger');
   logShown = [];
   renderLogs(r.status);
-  toast('已清空日志缓冲（文件保留）', 'ok');
+  toast('✓ 已清空日志缓冲（文件保留）', 'success');
 };
 
 $('btnLogExport').onclick = async () => {
   const r = await call('fn_export_logs');
-  if (r.error) return toast(r.error, 'err');
-  toast('日志已导出:\n' + (r.status?.path || ''), 'ok');
+  if (r.error) return toast(r.error, 'danger');
+  toast('✓ 日志已导出:\n' + (r.status?.path || ''), 'success');
 };
 
-document.querySelectorAll('nav button').forEach(btn => {
-  btn.onclick = () => {
-    document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b === btn));
-    document.querySelectorAll('.page').forEach(p =>
-      p.classList.toggle('active', p.id === 'page-' + btn.dataset.page));
-    if (btn.dataset.page === 'rules' && !$('ruleBody').children.length) loadRules();
-    if (btn.dataset.page === 'logs') loadLogs(true);
-  };
-});
-
-function esc(s) {
-  return String(s ?? '').replace(/[&<>"']/g, c =>
-    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-
-function debounce(fn, ms) {
-  let t;
-  return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
-}
-
-// ---------------------------------------------------------------- boot
+// ── Boot ──
 window.addEventListener('load', () => {
   setTimeout(async () => {
     await refresh();
